@@ -1,0 +1,430 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import QRCode from 'qrcode'
+import { fetchGame, fetchTeams, gameChannel, rpc } from '../lib/supabase'
+import type { GameRow, TeamRow } from '../lib/supabase'
+import { hostSession } from '../lib/store'
+import { FACTORIES, PARAMS, DECOR } from '../game/data'
+import {
+  adjust, applyAction, clayCount, isReady, newGame, nextPhase, phaseOf, publicView, teamView, yearOf,
+} from '../game/engine'
+import type { Action, GameState, PublicView } from '../game/engine'
+import {
+  Co2Track, ContractCard, EndCharts, EventCard, Factories, Header, Modal, PhaseTrack, Ranking, RegCard, Timer, fmt, keur, tonnes,
+} from './common'
+import { PHASES, regLabel } from './labels'
+
+interface Pending { id: number; team_id: string; payload: Action }
+
+export default function Host({ gameId }: { gameId: string }) {
+  const sess = useMemo(() => hostSession(gameId), [gameId])
+  const [game, setGame] = useState<GameRow | null>(null)
+  const [teams, setTeams] = useState<TeamRow[]>([])
+  const [state, setState] = useState<GameState | null>(null)
+  const [pins, setPins] = useState<Record<string, string>>({})
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [confirm, setConfirm] = useState<string[] | null>(null)
+  const [showAdjust, setShowAdjust] = useState(false)
+  const [showDecor, setShowDecor] = useState(false)
+  const queue = useRef<Promise<void>>(Promise.resolve())
+  const undo = useRef<GameState[]>([])
+  const chan = useRef<ReturnType<typeof gameChannel> | null>(null)
+  const token = sess?.token ?? ''
+
+  const run = useCallback((fn: () => Promise<void>) => {
+    queue.current = queue.current.then(fn).catch(e => setErr((e as Error).message))
+    return queue.current
+  }, [])
+
+  const persist = useCallback(async (s: GameState, processed: { id: number; result: string }[] = []) => {
+    const views = Object.fromEntries(s.teamIds.map(id => [id, teamView(s, id)]))
+    await rpc('host_save', {
+      p_game: gameId, p_token: token, p_status: s.finished ? 'finished' : 'playing',
+      p_state: s, p_public: publicView(s), p_views: views, p_processed: processed,
+    })
+    setState(s)
+    chan.current?.send('state')
+  }, [gameId, token])
+
+  // Charge l'état et traite les décisions envoyées par les équipes.
+  const sync = useCallback(() => run(async () => {
+    const r = await rpc<{ state: GameState; pending: Pending[]; pins: Record<string, string> }>('host_load', { p_game: gameId, p_token: token })
+    setPins(r.pins ?? {})
+    let s: GameState | null = r.state?.started ? r.state : null
+    if (!s) {
+      setState(null)
+      setTeams(await fetchTeams(gameId))
+      setGame(await fetchGame(gameId))
+      return
+    }
+    if (r.pending.length) {
+      const processed: { id: number; result: string }[] = []
+      for (const a of r.pending) {
+        const res = applyAction(s, a.team_id, a.payload)
+        if (res.ok) s = res.state
+        else if (s.teams[a.team_id]) {
+          s = structuredClone(s)
+          s.teams[a.team_id].messages.push({ at: Date.now(), text: res.msg, tone: 'err' })
+        }
+        processed.push({ id: a.id, result: res.ok ? 'ok' : res.msg })
+      }
+      await persist(s, processed)
+    } else {
+      setState(s)
+    }
+    setErr('')
+  }), [gameId, token, run, persist])
+
+  useEffect(() => {
+    if (!sess) return
+    fetchGame(gameId).then(setGame).catch(e => setErr(e.message))
+    chan.current = gameChannel(gameId, ev => { if (ev === 'action') sync() })
+    sync()
+    const t = setInterval(sync, 4000)
+    return () => { clearInterval(t); chan.current?.close() }
+  }, [gameId, sess, sync])
+
+  if (!sess) return <NoAccess />
+
+  const start = () => run(async () => {
+    setBusy(true)
+    try {
+      const t = await fetchTeams(gameId)
+      if (t.length < 2) throw new Error('Il faut au moins 2 équipes pour lancer la partie.')
+      const s = newGame(t.map(x => ({ id: x.id, name: x.name, color: x.color, seat: x.seat, players: x.players })))
+      await persist(s)
+      setGame(await fetchGame(gameId))
+    } finally { setBusy(false) }
+  })
+
+  const advance = () => run(async () => {
+    if (!state) return
+    setBusy(true)
+    try {
+      undo.current.push(state)
+      if (undo.current.length > 20) undo.current.shift()
+      await persist(nextPhase(state))
+    } finally { setBusy(false); setConfirm(null) }
+  })
+
+  const askAdvance = async () => {
+    await sync()
+    if (!state) return
+    const ph = phaseOf(state)
+    const late = ph.decision && ph.id !== 'pioche' ? state.teamIds.filter(id => !isReady(state, state.teams[id])).map(id => state.teams[id].name) : []
+    if (late.length) setConfirm(late); else advance()
+  }
+
+  const back = () => run(async () => {
+    const prev = undo.current.pop()
+    if (prev) await persist({ ...prev, phaseStartedAt: Date.now() })
+  })
+
+  if (!game) return <><Header /><main className="wrap" style={{ paddingTop: 24 }}>{err ? <div className="error">{err}</div> : <p>Chargement…</p>}</main></>
+
+  if (!state) return <Lobby game={game} teams={teams} pins={pins} err={err} busy={busy} onStart={start} onRemove={id => run(async () => { await rpc('host_remove_team', { p_game: gameId, p_token: token, p_team: id }); setTeams(await fetchTeams(gameId)) })} onDecor={() => setShowDecor(true)} showDecor={showDecor} closeDecor={() => setShowDecor(false)} />
+
+  const pv = publicView(state)
+  const ph = phaseOf(state)
+  const nextLabel = state.finished ? '' : ph.id === 'bilan' ? (state.round >= PARAMS.rounds ? 'Terminer la partie' : `Passer à l'année ${yearOf(state.round + 1)}`) : `Phase ${ph.n + 1} : ${PHASES[state.phase + 1].name}`
+
+  return (
+    <>
+      <Header>
+        <span className="pill">Session {game.code}</span>
+        <span className="pill">{game.name}</span>
+      </Header>
+      <main className="wrap">
+        {state.finished ? (
+          <section className="stack" style={{ paddingBlock: 24 }}>
+            <h1>Fin de la partie : la quatrième génération prend la main</h1>
+            <p className="say">« Regardez le classement à la seule trésorerie, puis le classement une fois le carbone compté. L’équipe la plus riche est-elle aussi la gagnante ? Ce que vous transmettez à la génération suivante, c’est aussi votre empreinte carbone. »</p>
+            <Ranking pv={pv} />
+            <EndCharts pv={pv} />
+            <Debrief />
+            <div className="row"><button className="btn ghost" onClick={back} disabled={!undo.current.length}>Annuler la fin de partie</button></div>
+          </section>
+        ) : (
+          <div className="layout">
+            <section className="stack">
+              <div className="row between">
+                <h1 style={{ margin: 0 }}>Année {pv.year} <small style={{ fontSize: '0.5em' }}>· tour {state.round} sur {PARAMS.rounds}</small></h1>
+                <span className="pill">Première équipe : {state.teams[state.order[0]].name}</span>
+              </div>
+              <PhaseTrack phase={state.phase} />
+              {err && <div className="error">{err}</div>}
+              <div className="card phase-card stack">
+                <div className="phase-head">
+                  <h2 style={{ margin: 0 }}>{ph.n}. {ph.name}</h2>
+                  <Timer since={state.phaseStartedAt} minutes={ph.minutes} />
+                </div>
+                <p style={{ margin: 0 }}>{ph.host}</p>
+                <p className="say" style={{ margin: 0 }}>{ph.id === 'bilan' ? `« Fin de l’année ${pv.year}… » ${pv.question}` : ph.say}</p>
+                <PhaseDetail s={state} pv={pv} />
+                <div className="row between">
+                  <button className="btn ghost small" onClick={back} disabled={!undo.current.length || busy}>Annuler la dernière phase</button>
+                  <button className="btn brick big" onClick={askAdvance} disabled={busy}>{nextLabel} →</button>
+                </div>
+              </div>
+              <h3 style={{ marginTop: 8 }}>Les briqueteries <small className="muted">(vue animateur : trésoreries visibles)</small></h3>
+              <div className="teams-board">
+                {state.teamIds.map(id => {
+                  const t = state.teams[id]
+                  const ready = isReady(state, t)
+                  return (
+                    <div className="tcard" key={id} style={{ ['--c' as string]: t.color }}>
+                      <div className="row between">
+                        <h4>{t.name}</h4>
+                        {ph.decision && ph.id !== 'pioche' && <span className={`pill ${ready ? 'ok' : 'wait'}`}>{ready ? 'Décidé' : 'En attente'}</span>}
+                      </div>
+                      <small>{t.players.join(', ') || '—'} · PIN {pins[id] ?? '····'}</small>
+                      <Factories gaz={t.factories.filter(f => f.type === 'gaz').length} elec={t.factories.filter(f => f.type === 'elec').length} />
+                      <dl className="kv">
+                        <dt>Trésorerie</dt><dd>{keur(t.cash)}</dd>
+                        <dt>CO2 de l'année</dt><dd>{tonnes(t.co2Round + t.co2Extra)}</dd>
+                        <dt>CO2 cumulé</dt><dd>{tonnes(t.co2Total)}</dd>
+                        <dt>Argiles en stock</dt><dd>{clayCount(t)}</dd>
+                        <dt>Briques en stock</dt><dd>{t.bricks}</dd>
+                        {t.ratio != null && <><dt>Ratio du tour</dt><dd>{fmt(t.ratio, 2)} t/brique</dd></>}
+                        <dt>Cartes en main</dt><dd>{t.hand.length}</dd>
+                      </dl>
+                    </div>
+                  )
+                })}
+              </div>
+            </section>
+            <aside className="stack">
+              <div className="card stack">
+                <h3>Piste carbone</h3>
+                <Co2Track pv={pv} />
+                <p style={{ margin: 0 }}>Prix du CO2 : <b>{state.co2Price} €/t</b></p>
+              </div>
+              <div className="card stack">
+                <h3>En vigueur</h3>
+                {state.regulations.length ? state.regulations.map(r => <div key={r}><b>{regLabel(r).name}</b><br /><small>{regLabel(r).effect}</small></div>) : <small>Aucune réglementation pour l'instant.</small>}
+                {state.phase >= 1 && <EventCard id={state.event} />}
+              </div>
+              <div className="card stack">
+                <div className="row between"><h3 style={{ margin: 0 }}>Journal</h3><button className="btn small ghost" onClick={() => setShowAdjust(true)}>Corriger un compte</button></div>
+                <div className="log">{[...state.log].reverse().map((l, i) => <div key={i}><small>{yearOf(l.round)}</small> · {l.text}</div>)}</div>
+              </div>
+            </aside>
+          </div>
+        )}
+      </main>
+      {confirm && (
+        <Modal onClose={() => setConfirm(null)}>
+          <h3>Des équipes n'ont pas décidé</h3>
+          <p>{confirm.join(', ')} {confirm.length > 1 ? "n'ont" : "n'a"} pas encore validé. Le choix par défaut sera appliqué : {defaultText(ph.id)}</p>
+          <div className="row"><button className="btn brick" onClick={advance}>Passer quand même</button><button className="btn ghost" onClick={() => setConfirm(null)}>Attendre</button></div>
+        </Modal>
+      )}
+      {showAdjust && <Adjust s={state} onClose={() => setShowAdjust(false)} onSave={(tid, cash, co2, note) => run(async () => { undo.current.push(state); await persist(adjust(state, tid, cash, co2, note)); setShowAdjust(false) })} />}
+    </>
+  )
+}
+
+function defaultText(id: string) {
+  switch (id) {
+    case 'usines': return 'les usines restent les mêmes.'
+    case 'encheres': return "aucune argile achetée aux enchères."
+    case 'production': return 'toutes les argiles utiles sont transformées.'
+    case 'livraison': return 'toutes les briques en trop sont vendues au marché.'
+    default: return 'aucun changement.'
+  }
+}
+
+function PhaseDetail({ s, pv }: { s: GameState; pv: PublicView }) {
+  const ph = phaseOf(s)
+  const name = (id: string) => s.teams[id]?.name ?? id
+  switch (ph.id) {
+    case 'reglementation':
+      return s.regDrawn ? <div className="drawn"><RegCard id={s.regDrawn} fresh /></div>
+        : <p className="note">Pas de réglementation au tour 1. Annoncez qu'une réglementation tombera à chaque tour suivant et restera jusqu'à la fin.</p>
+    case 'evenement':
+      return <div className="drawn"><EventCard id={s.event} /></div>
+    case 'contrats':
+      return (
+        <div className="drawn">
+          {s.order.map(id => s.teams[id].contracts.map(c => (
+            <div key={c.uid} className="stack" style={{ gap: 4 }}><b style={{ color: s.teams[id].color }}>{name(id)}</b><ContractCard c={c} /></div>
+          )))}
+        </div>
+      )
+    case 'usines':
+      return <p className="note">Usine à gaz : {keur(FACTORIES.gaz.price)}, fonctionnement {keur(s.event === 'gaz' ? 2 * (FACTORIES.gaz.run + (s.regulations.includes('quotas') ? 2 : 0)) : FACTORIES.gaz.run + (s.regulations.includes('quotas') ? 2 : 0))}/an, {FACTORIES.gaz.co2} t/an. Usine électrique : {keur(FACTORIES.elec.price - (s.event === 'subvention' ? 10 : 0))}, fonctionnement {keur(FACTORIES.elec.run)}/an, {FACTORIES.elec.co2} t/an. Revente : moitié du prix.</p>
+    case 'pioche':
+      return <p className="note">Chaque équipe a reçu sa carte gratuite{s.event === 'salon' ? ' (deux avec le Salon professionnel)' : ''}. Les cartes se jouent depuis l'écran des équipes. Un coup bas peut viser une équipe qui n'en a pas encore subi ce tour.</p>
+    case 'encheres':
+      return (
+        <div className="scroll">
+          <table>
+            <thead><tr><th>Fournisseur</th><th className="num">Argiles</th><th className="num">CO2 / argile</th><th className="num">Prix min.</th><th>Donnée</th></tr></thead>
+            <tbody>{s.suppliers.map(x => (
+              <tr key={x.id}><td><b>{x.name}</b><br /><small>{x.origin}</small></td><td className="num">{x.qty}</td><td className="num">{fmt(x.t)} t</td><td className="num">{keur(x.min)}{x.surcharge ? ` +${x.surcharge}` : ''}</td><td>{x.data ? 'Publiée' : <span className="pill bad">Non publiée</span>}</td></tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )
+    case 'production':
+    case 'livraison':
+      return pv.auction ? <AuctionTable s={s} /> : null
+    case 'bilan':
+      return (
+        <div className="scroll">
+          <table>
+            <thead><tr><th>Briqueterie</th><th className="num">Briques</th><th className="num">Ratio</th><th>Contrats</th><th className="num">CO2 année</th></tr></thead>
+            <tbody>{s.order.map(id => {
+              const t = s.teams[id]; const h = t.history[t.history.length - 1]
+              return (
+                <tr key={id}>
+                  <td><b>{t.name}</b></td><td className="num">{t.produced}</td><td className="num">{t.ratio != null ? fmt(t.ratio, 2) : '—'}</td>
+                  <td>{t.deliveries.map(d => <div key={d.contract}>{d.name} : <span className={`pill ${d.status === 'livré' ? 'ok' : 'bad'}`}>{d.status}</span></div>)}</td>
+                  <td className="num">{h ? tonnes(h.co2Round) : '—'}</td>
+                </tr>
+              )
+            })}</tbody>
+          </table>
+        </div>
+      )
+  }
+}
+
+function AuctionTable({ s }: { s: GameState }) {
+  const lines = s.auction ?? []
+  return (
+    <details>
+      <summary><b>Résultats des enchères</b></summary>
+      <div className="scroll">
+        <table>
+          <thead><tr><th>Fournisseur</th><th>Briqueterie</th><th className="num">Prix offert</th><th className="num">Servies / demandées</th></tr></thead>
+          <tbody>{lines.map((l, i) => (
+            <tr key={i}><td>{s.suppliers.find(x => x.id === l.supplier)?.name}</td><td>{s.teams[l.team].name}</td><td className="num">{keur(l.price)}</td><td className="num">{l.served} / {l.asked}</td></tr>
+          ))}</tbody>
+        </table>
+      </div>
+    </details>
+  )
+}
+
+function Lobby({ game, teams, pins, err, busy, onStart, onRemove, onDecor, showDecor, closeDecor }: {
+  game: GameRow; teams: TeamRow[]; pins: Record<string, string>; err: string; busy: boolean
+  onStart: () => void; onRemove: (id: string) => void; onDecor: () => void; showDecor: boolean; closeDecor: () => void
+}) {
+  const [qr, setQr] = useState('')
+  const link = `${location.origin}${location.pathname}#/rejoindre/${game.code}`
+  useEffect(() => { QRCode.toDataURL(link, { margin: 1, width: 360, color: { dark: '#3a3940' } }).then(setQr) }, [link])
+  return (
+    <>
+      <Header><span className="pill">{game.name}</span></Header>
+      <main className="wrap" style={{ paddingBlock: 24 }}>
+        <div className="layout">
+          <section className="card stack">
+            <h1>Le salon de la session</h1>
+            <p>Projetez cet écran. Dans chaque équipe, une personne ouvre le site et crée sa briqueterie avec ce code :</p>
+            <div className="row" style={{ gap: 24 }}>
+              <div className="code-big">{game.code}</div>
+              {qr && <img className="qr" src={qr} alt={`QR code pour rejoindre la session ${game.code}`} />}
+            </div>
+            <small>Lien direct : <a href={link}>{link}</a></small>
+            <h3>Briqueteries inscrites ({teams.length}/4)</h3>
+            {teams.length === 0 && <p className="muted">En attente des équipes…</p>}
+            <div className="teams-board">
+              {teams.map(t => (
+                <div key={t.id} className="tcard" style={{ ['--c' as string]: t.color }}>
+                  <h4>{t.name}</h4>
+                  <small>{t.players.join(', ') || 'Aucun prénom'} · PIN {pins[t.id] ?? '····'}</small>
+                  <button className="btn small ghost" onClick={() => onRemove(t.id)}>Retirer</button>
+                </div>
+              ))}
+            </div>
+            {err && <div className="error">{err}</div>}
+            <div className="row">
+              <button className="btn brick big" disabled={teams.length < 2 || busy} onClick={onStart}>Lancer la partie</button>
+              <button className="btn ghost" onClick={onDecor}>Raconter le décor</button>
+            </div>
+            <small>La partie se joue à 3 ou 4 équipes (2 pour un essai). Une fois lancée, plus personne ne peut créer de briqueterie ; les coéquipiers rejoignent la leur avec son code PIN.</small>
+          </section>
+          <aside className="card stack">
+            <h3>Avant de lancer</h3>
+            <ol style={{ margin: 0, paddingLeft: 20 }}>
+              <li>Chaque équipe reçoit 65 k€ et une usine à gaz.</li>
+              <li>Racontez le décor de la briqueterie familiale.</li>
+              <li>Les règles en une minute : acheter de l'argile, la transformer en briques, livrer ses clients. Chaque argile et chaque usine émettent du CO2, et ce carbone a un prix.</li>
+              <li>Le carbone est public, la trésorerie est cachée.</li>
+              <li>Le tour 1 se joue pas à pas, les suivants en 20 minutes environ.</li>
+            </ol>
+            <p className="note" style={{ margin: 0 }}>Gardez cet onglet ouvert pendant toute la partie : c'est lui qui applique les règles et enregistre les décisions des équipes.</p>
+          </aside>
+        </div>
+      </main>
+      {showDecor && <Modal onClose={closeDecor}><h3>Le décor, à raconter</h3><p className="say">« {DECOR} »</p><button className="btn" onClick={closeDecor}>Fermer</button></Modal>}
+    </>
+  )
+}
+
+function Adjust({ s, onClose, onSave }: { s: GameState; onClose: () => void; onSave: (t: string, cash: number, co2: number, note: string) => void }) {
+  const [team, setTeam] = useState(s.teamIds[0])
+  const [cash, setCash] = useState('0')
+  const [co2, setCo2] = useState('0')
+  const [note, setNote] = useState('')
+  return (
+    <Modal onClose={onClose}>
+      <form className="stack" onSubmit={e => { e.preventDefault(); onSave(team, Number(cash.replace(',', '.')) || 0, Number(co2.replace(',', '.')) || 0, note) }}>
+        <h3>Corriger un compte</h3>
+        <p className="muted" style={{ margin: 0 }}>Pour une carte jouée sur table, une erreur de saisie ou une règle maison. La correction apparaît dans le journal.</p>
+        <label><span>Briqueterie</span><select value={team} onChange={e => setTeam(e.target.value)}>{s.teamIds.map(id => <option key={id} value={id}>{s.teams[id].name}</option>)}</select></label>
+        <div className="grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+          <label><span>Trésorerie (k€, ±)</span><input value={cash} onChange={e => setCash(e.target.value)} inputMode="decimal" /></label>
+          <label><span>CO2 de l'année (t, ±)</span><input value={co2} onChange={e => setCo2(e.target.value)} inputMode="decimal" /></label>
+        </div>
+        <label><span>Motif</span><input value={note} onChange={e => setNote(e.target.value)} maxLength={80} /></label>
+        <div className="row"><button className="btn">Enregistrer</button><button type="button" className="btn ghost" onClick={onClose}>Annuler</button></div>
+      </form>
+    </Modal>
+  )
+}
+
+function Debrief() {
+  const rows = [
+    ['Achats', 'Avez-vous payé plus cher pour du bas carbone ? Le fournisseur sans donnée vous a-t-il pénalisés ?', "FDES et EPD, plateformes d'achat qui affichent l'ACV des produits, clauses carbone dans les contrats fournisseurs"],
+    ['Production', "Quand avez-vous acheté une usine électrique ? La flambée du gaz vous a-t-elle fait changer d'avis ?", "Électrification des procédés, plans de décarbonation des sites, aides publiques à l'industrie"],
+    ['Vente', "Avez-vous pu suivre vos clients quand ils sont devenus plus exigeants ? Avez-vous perdu un contrat faute d'un ratio carbone assez bas ?", 'Critères environnementaux dans les marchés publics, demandes des clients privés, bilan carbone des projets'],
+    ['Réglementation', 'Quelle réglementation auriez-vous pu anticiper, et comment ?', 'CSRD, marché carbone européen, ajustement carbone aux frontières, RE2020'],
+  ]
+  return (
+    <div className="card stack">
+      <h2>Débriefing · 30 min</h2>
+      <p style={{ margin: 0 }}>Ressenti (5 min), retour par axe (15 min), messages clés (5 min), et demain ? (5 min).</p>
+      <div className="scroll">
+        <table>
+          <thead><tr><th>Axe</th><th>Questions</th><th>Ce qui existe dans la réalité</th></tr></thead>
+          <tbody>{rows.map(r => <tr key={r[0]}><td><b>{r[0]}</b></td><td>{r[1]}</td><td>{r[2]}</td></tr>)}</tbody>
+        </table>
+      </div>
+      <h3>Messages clés</h3>
+      <ol style={{ margin: 0, paddingLeft: 20 }}>
+        <li>L'impact environnemental des produits et des activités compte, aux achats comme en production et à la vente.</li>
+        <li>La donnée environnementale des fournisseurs est ce qui permet de calculer, et de prouver, son propre impact.</li>
+        <li>Les clients la demandent, et de plus en plus ; les fournisseurs peuvent la fournir et on peut les challenger.</li>
+        <li>Les réglementations arrivent et orientent les choix ; les anticiper coûte moins cher que les subir.</li>
+        <li>On peut aller plus loin que la réglementation : c'est une responsabilité vis-à-vis de la société, et souvent un avantage commercial.</li>
+      </ol>
+    </div>
+  )
+}
+
+function NoAccess() {
+  return (
+    <>
+      <Header />
+      <main className="wrap" style={{ paddingTop: 24 }}>
+        <div className="card stack">
+          <h2>Accès animateur introuvable</h2>
+          <p>Cette session a été créée depuis un autre navigateur. Seul le navigateur qui l'a créée peut l'animer.</p>
+          <a className="btn" href="#/">Retour à l'accueil</a>
+        </div>
+      </main>
+    </>
+  )
+}
