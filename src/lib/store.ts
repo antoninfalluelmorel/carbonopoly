@@ -30,3 +30,7 @@ export function loadBots(gameId: string): LobbyBot[] {
 export function saveBots(gameId: string, bots: LobbyBot[]) {
   try { localStorage.setItem(botsKey(gameId), JSON.stringify(bots)) } catch { /* stockage indisponible */ }
 }
+
+// Partie solo (contre des robots) : tout l'état est gardé dans ce navigateur.
+export const SOLO_KEY = 'carbonopoly.solo'
+export const hasSoloGame = () => { try { return !!JSON.parse(localStorage.getItem(SOLO_KEY) ?? 'null')?.teams } catch { return false } }

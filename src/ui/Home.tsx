@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { fetchGameByCode, fetchTeams, gameChannel, rpc } from '../lib/supabase'
 import type { TeamRow } from '../lib/supabase'
-import { forget, loadSessions, saveSession } from '../lib/store'
+import { forget, hasSoloGame, loadSessions, saveSession } from '../lib/store'
 import type { Saved } from '../lib/store'
 import { Header } from './common'
 
@@ -23,6 +23,7 @@ export default function Home({ code: initialCode }: { code?: string }) {
           <JoinCard initialCode={initialCode} />
           <TeammateCard initialCode={initialCode} />
           <CreateCard />
+          <SoloCard />
         </div>
       </main>
     </>
@@ -153,5 +154,17 @@ function CreateCard() {
       {err && <div className="error">{err}</div>}
       <button className="btn ghost" disabled={busy}>Créer la session</button>
     </form>
+  )
+}
+
+function SoloCard() {
+  const resume = hasSoloGame()
+  return (
+    <div className="card">
+      <div className="badge-icon" style={{ background: 'var(--soot)' }}>🤖</div>
+      <h2>Jouer en solo</h2>
+      <p className="muted">Pas de session ni d'animateur : votre briqueterie contre 1 à 5 robots (facile, moyen ou expert), sur 3 à 10 ans. Idéal pour découvrir le jeu ou s'entraîner.</p>
+      <a className="btn" href="#/solo">{resume ? 'Reprendre ma partie solo' : 'Jouer contre des robots'}</a>
+    </div>
   )
 }

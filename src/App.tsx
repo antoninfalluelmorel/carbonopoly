@@ -3,6 +3,7 @@ import Home from './ui/Home'
 import Host from './ui/Host'
 import Backstage from './ui/Backstage'
 import Team from './ui/Team'
+import Solo from './ui/Solo'
 
 function useHash() {
   const [hash, setHash] = useState(location.hash)
@@ -19,6 +20,7 @@ export default function App() {
   if (route === 'animer' && id && sub === 'coulisses') return <Backstage key={id} gameId={id} />
   if (route === 'animer' && id) return <Host key={id} gameId={id} />
   if (route === 'equipe' && id) return <Team key={id} teamId={id} />
+  if (route === 'solo') return <Solo />
   if (route === 'rejoindre' && id) return <Home code={id.toUpperCase()} />
   return <Home />
 }

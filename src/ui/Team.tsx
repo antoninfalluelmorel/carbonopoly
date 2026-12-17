@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { fetchGame, gameChannel, rpc } from '../lib/supabase'
 import type { GameRow } from '../lib/supabase'
 import { teamSession } from '../lib/store'
@@ -13,7 +14,7 @@ import { PHASES, regLabel } from './labels'
 import { Arrow, Brick, CardIco, Clay, Cloud, Doc, Money, Pile } from './icons'
 import Dashboard from './Dashboard'
 
-type View = TeamView & { pin: string }
+export type View = TeamView & { pin: string }
 type Send = (a: Action) => void
 
 export default function Team({ teamId }: { teamId: string }) {
@@ -22,8 +23,6 @@ export default function Team({ teamId }: { teamId: string }) {
   const [view, setView] = useState<View | null>(null)
   const [err, setErr] = useState('')
   const [sending, setSending] = useState(false)
-  const [tab, setTab] = useState<'jeu' | 'stats'>('jeu')
-  const [seenDash, setSeenDash] = useState(() => localStorage.getItem(`carbonopoly-dash-${teamId}`) === '1')
   const version = useRef(-1)
   const chan = useRef<ReturnType<typeof gameChannel> | null>(null)
 
@@ -76,12 +75,6 @@ export default function Team({ teamId }: { teamId: string }) {
     } catch (e) { setErr((e as Error).message); setSending(false) }
   }
 
-  const openDash = () => {
-    setTab('stats'); setSeenDash(true)
-    localStorage.setItem(`carbonopoly-dash-${teamId}`, '1')
-    window.scrollTo(0, 0)
-  }
-
   if (!sess) return <><Header /><main className="wrap" style={{ paddingTop: 24 }}><div className="card stack"><h2>Équipe introuvable sur cet appareil</h2><p>Rejoignez votre briqueterie depuis l'accueil, avec le code de la session et le code PIN de l'équipe.</p><a className="btn" href="#/">Retour à l'accueil</a></div></main></>
   if (!game) return <><Header /><main className="wrap" style={{ paddingTop: 24 }}>{err ? <div className="error">{err}</div> : <p>Chargement…</p>}</main></>
 
@@ -104,6 +97,22 @@ export default function Team({ teamId }: { teamId: string }) {
     )
   }
 
+  return <TeamGame pv={pv} view={view} send={send} sending={sending} err={err} teamId={teamId}
+    header={<span className="pill" title="Code PIN de l'équipe, pour vos coéquipiers">PIN {view.pin}</span>} />
+}
+
+/** Écran de jeu d'une équipe : partagé par les parties animées et le mode solo. */
+export function TeamGame({ pv, view, send, sending, err, teamId, header, controls }: {
+  pv: PublicView; view: View; send: Send; sending: boolean; err: string; teamId: string
+  header?: ReactNode; controls?: ReactNode
+}) {
+  const [tab, setTab] = useState<'jeu' | 'stats'>('jeu')
+  const [seenDash, setSeenDash] = useState(() => localStorage.getItem(`carbonopoly-dash-${teamId}`) === '1')
+  const openDash = () => {
+    setTab('stats'); setSeenDash(true)
+    localStorage.setItem(`carbonopoly-dash-${teamId}`, '1')
+    window.scrollTo(0, 0)
+  }
   const t = view.team
   const ph = PHASES[pv.phase]
   const me = pv.teams.find(x => x.id === teamId)
@@ -114,7 +123,7 @@ export default function Team({ teamId }: { teamId: string }) {
     <>
       <Header>
         <span className="pill" style={{ borderColor: t.color }}><span className="dot" style={{ background: t.color }} />{t.name}</span>
-        <span className="pill" title="Code PIN de l'équipe, pour vos coéquipiers">PIN {view.pin}</span>
+        {header}
       </Header>
       <PhaseSplash round={pv.round} phase={pv.phase} year={pv.year} />
       <main className="wrap">
@@ -133,6 +142,7 @@ export default function Team({ teamId }: { teamId: string }) {
               <div className="stat"><span>Carbone ({fmt(t.co2Total)} t)</span><b>−{keur(view.score.carbon)}</b></div>
               <div className="stat"><span>Score</span><b>{keur(view.score.total)}</b></div>
             </div>
+            {controls}
             <Ranking pv={pv} />
             <EndCharts pv={pv} />
             <div className="card stack"><h3 style={{ margin: 0 }}>Cours de bourse</h3><ShareChart pv={pv} /></div>
@@ -153,6 +163,7 @@ export default function Team({ teamId }: { teamId: string }) {
                 <p style={{ margin: 0 }}>{ph.team}</p>
                 {err && <div className="error">{err}</div>}
                 <PhasePanel pv={pv} view={view} send={send} sending={sending} openDash={openDash} />
+                {controls}
               </div>
               <Hand pv={pv} view={view} send={send} sending={sending} teamId={teamId} />
             </section>
