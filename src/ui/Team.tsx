@@ -519,7 +519,7 @@ function ProductionPanel({ pv, view, send, sending }: { pv: PublicView; view: Vi
   const best = Math.min(view.clay, view.capacity)
   const [choice, setN] = useState<number | null>(null)
   const n = choice ?? best // par défaut : tout ce que les usines peuvent transformer
-  const fake = { event: pv.event } as GameState
+  const fake = { event: pv.event, round: pv.round } as GameState // la manche compte : la canicule est plus forte en fin de partie
   const done = t.plan.clay != null
   const p = produce(fake, t, done ? t.plan.clay! : Math.min(n, best))
   const ratio = p.bricks ? (t.co2Round / p.bricks) : null
