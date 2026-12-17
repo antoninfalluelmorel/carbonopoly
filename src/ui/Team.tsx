@@ -9,6 +9,7 @@ import {
   Co2Track, ContractCard, EndCharts, EventCard, Factories, Header, PhaseTrack, PiocheCard, Ranking, RegCard, Stepper, Timer, fmt, keur, tonnes,
 } from './common'
 import { PHASES, regLabel } from './labels'
+import Dashboard from './Dashboard'
 
 type View = TeamView & { pin: string }
 
@@ -18,6 +19,7 @@ export default function Team({ teamId }: { teamId: string }) {
   const [view, setView] = useState<View | null>(null)
   const [err, setErr] = useState('')
   const [sending, setSending] = useState(false)
+  const [tab, setTab] = useState<'jeu' | 'stats'>('jeu')
   const version = useRef(-1)
   const chan = useRef<ReturnType<typeof gameChannel> | null>(null)
 
@@ -88,7 +90,13 @@ export default function Team({ teamId }: { teamId: string }) {
         <span className="pill">PIN {view.pin}</span>
       </Header>
       <main className="wrap">
-        {pv.finished ? (
+        <div className="tabs" role="tablist">
+          <button role="tab" aria-selected={tab === 'jeu'} onClick={() => setTab('jeu')}>{pv.finished ? 'Résultats' : 'La partie'}</button>
+          <button role="tab" aria-selected={tab === 'stats'} onClick={() => setTab('stats')}>Tableau de bord</button>
+        </div>
+        {tab === 'stats' ? (
+          <section style={{ paddingBlock: 16 }}><Dashboard view={view} pv={pv} /></section>
+        ) : pv.finished ? (
           <section className="stack" style={{ paddingBlock: 24 }}>
             <h1>Ce que vous transmettez à la quatrième génération</h1>
             <div className="stats">

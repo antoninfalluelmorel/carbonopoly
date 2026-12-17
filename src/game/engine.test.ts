@@ -43,6 +43,14 @@ describe('moteur', () => {
           expect(t.cash).toBeGreaterThanOrEqual(0)
           expect(t.history).toHaveLength(6)
           expect(Number.isFinite(score(s, t).total)).toBe(true)
+          // Le tableau de bord explique chaque k€ et chaque tonne de l'année.
+          let prev = 65
+          for (const h of t.history) {
+            const sum = Object.values(h.flows!).reduce((a, x) => a + x, 0)
+            expect(h.cash).toBeCloseTo(prev + sum, 6)
+            expect(Object.values(h.co2By!).reduce((a, x) => a + x, 0)).toBeCloseTo(h.co2Round, 6)
+            prev = h.cash
+          }
         }
         JSON.stringify(publicView(s)); JSON.stringify(teamView(s, 't0'))
       }

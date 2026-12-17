@@ -182,3 +182,19 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .modal { max-width: 460px; width: 100%; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* Tableau de bord des équipes */
+.tabs { display: flex; gap: 6px; border-bottom: 2px solid var(--line); margin-top: 8px; }
+.tabs button { background: none; border: 0; padding: 10px 16px; font: inherit; font-weight: 700; color: var(--muted); cursor: pointer; border-bottom: 3px solid transparent; margin-bottom: -2px; min-height: 44px; }
+.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--brick); }
+.dash { grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); }
+.flows { display: grid; gap: 6px; }
+.flow { display: grid; grid-template-columns: minmax(120px, 1.2fr) 2fr 80px; align-items: center; gap: 10px; font-size: .95rem; }
+.flow-track { position: relative; height: 16px; background: linear-gradient(90deg, transparent calc(50% - 1px), var(--muted) 0 calc(50% + 1px), transparent 0); }
+.flow-track i { position: absolute; top: 0; bottom: 0; border-radius: 4px; }
+.flow .num { text-align: right; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .9rem; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.dash-table td.num, .dash-table th.num { white-space: nowrap; }
+.dash-table td:first-child { min-width: 140px; }
