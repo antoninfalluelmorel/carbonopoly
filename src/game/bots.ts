@@ -13,7 +13,7 @@
 import { FACTORIES, PARAMS } from './data'
 import type { FactoryType } from './data'
 import {
-  applyAction, cardBlocked, cardDef, clayCount, contractDrawCost, factoryPrice, hasReg, isReady,
+  EV, applyAction, cardBlocked, cardDef, clayCount, contractDrawCost, factoryPrice, hasReg, isReady,
   marketPrice, maxClayUseful, minPriceFor, phaseOf, round2, score,
 } from './engine'
 import type { Action, BotLevel, Contract, GameState, Offer, TeamState } from './engine'
@@ -33,7 +33,7 @@ type Rnd = () => number
 const factoryCo2 = (types: FactoryType[]) => types.reduce((a, f) => a + FACTORIES[f].co2, 0)
 const types = (t: TeamState) => t.factories.map(f => f.type)
 const roundsLeft = (s: GameState) => PARAMS.rounds - s.round + 1 // année en cours comprise
-const capPerFactory = (s: GameState) => (s.event === 'canicule' ? 3 : PARAMS.factoryCapacity)
+const capPerFactory = (s: GameState) => (s.event === 'canicule' ? EV.caniculeCap(s.round) : PARAMS.factoryCapacity)
 
 /** Ratio carbone attendu (t/brique) avec ces usines, n argiles transformées dont le carbone total est clayT. */
 const ratioOf = (fCo2: number, n: number, clayT: number) => (n > 0 ? (fCo2 + clayT) / n : Infinity)
@@ -49,8 +49,8 @@ function tightestCap(t: TeamState) {
 /** Argiles bas carbone que l'on peut espérer obtenir (t moyen), selon le niveau. */
 function hopedClayT(level: BotLevel) {
   if (level === 'facile') return 4
-  // Carrière locale à 1,5 t en général ; l'expert sait que ReTerre ou Argile Verte existent.
-  return level === 'expert' ? 1.25 : 1.5
+  // Plutôt Carrière locale (1,5 t) ; l'expert sait que ReTerre ou Argile Verte existent.
+  return level === 'expert' ? 1.25 : 1.75
 }
 
 // ---------- usines ----------
@@ -132,13 +132,13 @@ function extraFactory(s: GameState, t: TeamState, level: BotLevel, cash: number)
 // ---------- contrats ----------
 
 /** Marge de sécurité sur les plafonds carbone (une Panne ou une argile manquée fait vite déraper). */
-const SAFETY: Record<BotLevel, number> = { facile: 0, moyen: 0.2, expert: 0.3 }
+const SAFETY: Record<BotLevel, number> = { facile: 0, moyen: 0.3, expert: 0.3 }
 
-function contractOk(s: GameState, t: TeamState, c: Contract, level: BotLevel, room: number): boolean {
+function contractOk(s: GameState, t: TeamState, c: Contract, level: BotLevel, room: number, rnd: Rnd): boolean {
   if (c.bricks > room + (level === 'facile' ? 1 : 0)) return false
   if (c.cap == null) return true
-  // Le robot facile ne calcule pas son ratio : il refuse seulement les clients les plus exigeants.
-  if (level === 'facile') return c.cap >= 4
+  // Le robot facile ne calcule pas son ratio : il refuse les clients les plus exigeants et tente sa chance avec les autres.
+  if (level === 'facile') return c.cap >= 4 && rnd() < 0.5
   const f = expectedFactories(s, t, level)
   const n = Math.max(1, Math.min(f.length * capPerFactory(s), committed(t) + c.bricks + 2))
   return ratioOf(factoryCo2(f), n, n * hopedClayT(level)) <= c.cap - SAFETY[level] + 1e-9
@@ -152,7 +152,7 @@ function doContracts(s: GameState, id: string, level: BotLevel, rnd: Rnd): GameS
   const decidePending = () => {
     for (const c of s.teams[id].contracts.filter(x => x.status === 'pending')) {
       const t = s.teams[id]
-      const ok = contractOk(s, t, c, level, capacity() - committed(t))
+      const ok = contractOk(s, t, c, level, capacity() - committed(t), rnd)
       s = act(s, id, { type: 'contract', choice: ok ? 'accept' : 'refuse', uid: c.uid })
     }
   }
@@ -244,6 +244,18 @@ function planBids(s: GameState, t: TeamState, level: BotLevel, rnd: Rnd): Offer[
     if (q > 0) { offers.push({ supplier: x.sup.id, price: x.price, qty: q }); budget -= q * unit }
   }
   return offers
+}
+
+// ---------- finance ----------
+
+/** Emprunts : à 20 % par an, les robots remboursent dès qu'ils peuvent. */
+function doFinance(s: GameState, id: string, level: BotLevel): GameState {
+  const t = s.teams[id]
+  const debt = t.debt ?? 0
+  if (debt <= 0) return s
+  const reserve = t.factories.length * capPerFactory(s) * (level === 'expert' ? 3 : 4) + 8
+  const n = Math.min(Math.round(debt / PARAMS.loanStep), Math.floor((t.cash - reserve) / PARAMS.loanStep))
+  return n > 0 ? act(s, id, { type: 'loan', tranches: -n }) : s
 }
 
 // ---------- livraison ----------
@@ -353,8 +365,9 @@ export function playBot(prev: GameState, id: string, rnd: Rnd = Math.random): Ga
   // Cartes à jouer avant la décision de la phase (Audit avant les usines, EcoSource avant les offres…).
   s = playCards(s, id, level, rnd)
   const t = s.teams[id]
-  if (!isReady(s, t) || ph === 'contrats') {
+  if (!isReady(s, t) || ph === 'contrats' || ph === 'finance') {
     switch (ph) {
+      case 'finance': s = doFinance(s, id, level); break
       case 'contrats': s = doContracts(s, id, level, rnd); break
       case 'usines': s = act(s, id, { type: 'factories', ...planFactories(s, t, level) }); break
       case 'encheres': s = act(s, id, { type: 'bids', offers: planBids(s, t, level, rnd) }); break
