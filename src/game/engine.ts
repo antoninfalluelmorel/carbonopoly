@@ -55,7 +55,7 @@ export interface TeamState {
   }
   bids: Offer[]
   plan: {
-    draws: number; factoriesDone: boolean
+    draws: number; financeDone?: boolean; factoriesDone: boolean
     bidsDone: boolean; bidSeq: number; clay: number | null; sold: number | null
   }
   produced: number; ratio: number | null
@@ -258,7 +258,7 @@ export function newGame(teams: TeamSeed[], rnd: () => number = Math.random): Gam
       cash: PARAMS.startCash, factories: [{ id: uid(s, 'f'), type: 'gaz' }], clay: [], bricks: 0,
       co2Round: 0, co2Total: 0, co2Extra: 0, contracts: [], hand: [],
       flags: { acv: false, rd: false, fidele: false, ecosource: false, panne: false, denonce: false, coupRecu: false, extraDraw: false, boughtNoData: false, elecDiscount: 0, audit: false, nego: false, donnee: false },
-      bids: [], plan: { draws: 0, factoriesDone: false, bidsDone: false, bidSeq: 0, clay: null, sold: null }, produced: 0, ratio: null,
+      bids: [], plan: { draws: 0, financeDone: false, factoriesDone: false, bidsDone: false, bidSeq: 0, clay: null, sold: null }, produced: 0, ratio: null,
       deliveries: [], peek: null, history: [], messages: [],
     }
   }
@@ -277,7 +277,7 @@ function startRound(s: GameState) {
     t.flags = { ...t.flags, acv: false, fidele: false, ecosource: false, panne: false, denonce: false, coupRecu: false, extraDraw: false, boughtNoData: false, audit: false, nego: false, donnee: false }
     t.year = { flows: emptyFlows(), co2: emptyCo2() }
     t.co2Round = 0; t.contracts = []; t.bids = []; t.produced = 0; t.ratio = null; t.deliveries = []
-    t.plan = { draws: 0, factoriesDone: false, bidsDone: false, bidSeq: 0, clay: null, sold: null }
+    t.plan = { draws: 0, financeDone: false, factoriesDone: false, bidsDone: false, bidSeq: 0, clay: null, sold: null }
   }
 }
 
@@ -569,6 +569,7 @@ export function nextPhase(prev: GameState): GameState {
 export type Action =
   | { type: 'contract'; choice: 'accept' | 'refuse' | 'draw' | 'redraw' | 'none'; uid?: string }
   | { type: 'loan'; tranches: number }
+  | { type: 'finance_done' }
   | { type: 'adjust'; team: string; cash: number; co2: number; note: string }
   | { type: 'factories'; buyGaz: number; buyElec: number; sell: string[] }
   | { type: 'extra_card' }
@@ -783,8 +784,14 @@ export function applyAction(prev: GameState, teamId: string, a: Action): ActionR
       tell(t, `Plan de production : ${p.used} argiles → ${p.bricks} briques.`, 'ok')
       return { ok: true, state: s, msg: 'Plan enregistré' }
     }
+    case 'finance_done': {
+      const e = need('finance'); if (e) return e
+      t.plan.financeDone = true
+      return { ok: true, state: s, msg: 'Finances validées' }
+    }
     case 'loan': {
       const e = need('finance'); if (e) return e
+      if (t.plan.financeDone) return fail('Vos finances sont déjà validées.')
       const n = num(a.tranches, -20, 20)
       if (!Number.isInteger(n) || n === 0) return fail('Montant invalide')
       if (n > 0) {
@@ -846,6 +853,7 @@ export function adjust(prev: GameState, teamId: string, cash: number, co2: numbe
 export function isReady(s: GameState, t: TeamState): boolean {
   switch (phaseOf(s).id) {
     case 'contrats': return !t.contracts.some(c => c.status === 'pending')
+    case 'finance': return !!t.plan.financeDone
     case 'usines': return t.plan.factoriesDone
     case 'encheres': return t.plan.bidsDone
     case 'production': return t.plan.clay != null

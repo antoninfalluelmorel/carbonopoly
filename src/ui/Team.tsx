@@ -319,10 +319,12 @@ function FinancePanel({ view, send, sending }: { view: View; send: Send; sending
   const t = view.team
   const debt = t.debt ?? 0
   const step = PARAMS.loanStep
+  const done = !!t.plan.financeDone
   return (
     <div className="stack">
       <div className="card-row">
-        <div className="gcard">
+        <div className="gcard" style={{ position: 'relative' }}>
+          {done && <Stamp>Validé</Stamp>}
           <h4 className="row" style={{ gap: 6 }}><span style={{ fontSize: 22 }}>🏦</span> Votre dette <InfoTip>{PARAMS.loanRate * 100} % d'intérêts par an, payés au début de chaque phase Finance. On ne rembourse qu'ici. Une équipe à découvert emprunte d'office.</InfoTip></h4>
           <b className="big-n">{keur(debt)}</b>
           <small className="muted">{debt ? `${keur(debt * PARAMS.loanRate)} d'intérêts l'an prochain` : 'Aucun emprunt'}</small>
@@ -332,10 +334,15 @@ function FinancePanel({ view, send, sending }: { view: View; send: Send; sending
           <b className="big-n">{keur(t.cash)}</b>
         </div>
       </div>
-      <div className="actions">
-        <button className="btn" disabled={sending} onClick={() => send({ type: 'loan', tranches: 1 })}>Emprunter {keur(step)}</button>
-        <button className="btn ghost" disabled={sending || debt < step || t.cash < step} onClick={() => send({ type: 'loan', tranches: -1 })}>Rembourser {keur(step)}</button>
-      </div>
+      {done ? null : (
+        <>
+          <div className="actions">
+            <button className="btn" disabled={sending} onClick={() => send({ type: 'loan', tranches: 1 })}>Emprunter {keur(step)}</button>
+            <button className="btn ghost" disabled={sending || debt < step || t.cash < step} onClick={() => send({ type: 'loan', tranches: -1 })}>Rembourser {keur(step)}</button>
+          </div>
+          <button className="btn brick" disabled={sending} onClick={() => send({ type: 'finance_done' })}>{sending ? 'Envoi…' : 'Valider mes finances'}</button>
+        </>
+      )}
     </div>
   )
 }
@@ -426,7 +433,7 @@ function FactoryPanel({ view, send, sending }: { view: View; send: Send; sending
         <span className="row" style={{ gap: 4 }} title="Payé en fin de phase"><Money size={18} /> Fonctionnement −{keur(run)}</span>
         <span className="row" style={{ gap: 4 }} title="Émissions des usines cette année"><Cloud size={18} /> +{co2} t</span>
       </div>
-      {after - run < 0 && <p className="error" style={{ margin: 0 }}>Pas assez pour payer le fonctionnement : des usines seront revendues d'office.</p>}
+      {after - run < 0 && <p className="error" style={{ margin: 0 }}>Pas assez pour payer le fonctionnement : un emprunt sera pris d'office.</p>}
       <button className="btn brick" disabled={sending || after < 0} onClick={() => send({ type: 'factories', buyGaz: gaz, buyElec: elec, sell })}>{sending ? 'Envoi…' : 'Valider mes usines'}</button>
     </div>
   )

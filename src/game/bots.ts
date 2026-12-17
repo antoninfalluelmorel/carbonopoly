@@ -367,7 +367,7 @@ export function playBot(prev: GameState, id: string, rnd: Rnd = Math.random): Ga
   const t = s.teams[id]
   if (!isReady(s, t) || ph === 'contrats' || ph === 'finance') {
     switch (ph) {
-      case 'finance': s = doFinance(s, id, level); break
+      case 'finance': s = act(doFinance(s, id, level), id, { type: 'finance_done' }); break
       case 'contrats': s = doContracts(s, id, level, rnd); break
       case 'usines': s = act(s, id, { type: 'factories', ...planFactories(s, t, level) }); break
       case 'encheres': s = act(s, id, { type: 'bids', offers: planBids(s, t, level, rnd) }); break

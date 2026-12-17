@@ -211,6 +211,16 @@ describe('moteur', () => {
     expect(s.teams.t0.year!.flows.interets).toBe(-4)
   })
 
+  it('valide les finances, puis bloque les emprunts', () => {
+    let s = newGame(teams(3), seeded(44))
+    while (phaseOf(s).id !== 'finance') s = nextPhase(s)
+    expect(isReady(s, s.teams.t0)).toBe(false)
+    const r = applyAction(s, 't0', { type: 'finance_done' })
+    if (!r.ok) throw new Error(r.msg); s = r.state
+    expect(isReady(s, s.teams.t0)).toBe(true)
+    expect(applyAction(s, 't0', { type: 'loan', tranches: 1 }).ok).toBe(false)
+  })
+
   it('emprunte d\'office une équipe à découvert', () => {
     let s = newGame(teams(3), seeded(47))
     while (phaseOf(s).id !== 'usines') s = nextPhase(s)
