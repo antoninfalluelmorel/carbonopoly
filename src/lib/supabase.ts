@@ -5,7 +5,9 @@ import { createClient } from '@supabase/supabase-js'
 const url = import.meta.env.VITE_SUPABASE_URL ?? 'https://aryduqfnfprhuqioythx.supabase.co'
 const key = import.meta.env.VITE_SUPABASE_KEY ?? 'sb_publishable_HFlp4iYsNkZEifnrXpmzCg_LsESrm7M'
 
-export const supabase = createClient(url, key, { auth: { persistSession: false } })
+// worker : le battement de la connexion temps réel tourne dans un Web Worker, pour que la
+// connexion tienne quand l'onglet est en arrière-plan (sinon le navigateur la laisse tomber).
+export const supabase = createClient(url, key, { auth: { persistSession: false }, realtime: { worker: true } })
 
 export async function rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
   const { data, error } = await supabase.rpc(fn, args)

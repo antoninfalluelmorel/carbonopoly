@@ -9,7 +9,8 @@ import {
   EV, adjust, applyAction, isReady, runCost, newGame, nextPhase, phaseOf, publicView, teamView, yearOf,
 } from '../game/engine'
 import type { Action, BotLevel, GameState, PublicView } from '../game/engine'
-import { BOT_LEVELS, BOT_NAMES, botLevelName, botPending, playBot, playBots } from '../game/bots'
+import { BOT_LEVELS, BOT_NAMES, botLevelName, botPending, playBots } from '../game/bots'
+import { startTicker } from '../lib/ticker'
 import {
   Co2Track, EndCharts, EventCard, Factories, Header, Modal, PhaseSplash, PhaseTrack, Ranking, RegCard, ShareChart, Timer, fmt, keur, tonnes,
 } from './common'
@@ -17,6 +18,10 @@ import { PHASES, regLabel } from './labels'
 import { Clay, Cloud } from './icons'
 
 interface Pending { id: number; team_id: string; payload: Action; from_host?: boolean }
+
+/** Délai de réflexion des robots après le début d'une phase (ms). */
+const BOT_DELAY = 2000
+const botsDue = (s: GameState | null) => !!s && !s.finished && Date.now() - s.phaseStartedAt >= BOT_DELAY && s.teamIds.some(id => botPending(s, id))
 
 /** Nombre maximal de briqueteries (équipes et robots) dans une partie. */
 const MAX_TEAMS = 6
@@ -58,8 +63,11 @@ export default function Host({ gameId }: { gameId: string }) {
     chan.current?.send('state')
   }, [gameId, token, setState])
 
-  // Charge l'état et traite les décisions envoyées par les équipes.
-  const sync = useCallback(() => run(async () => {
+  // Charge l'état et traite les décisions envoyées par les équipes, puis fait jouer les robots
+  // dont c'est le tour : un seul enregistrement pour le tout. Une synchro déjà en file suffit.
+  const syncQueued = useRef<Promise<void> | null>(null)
+  const sync = useCallback(() => syncQueued.current ?? (syncQueued.current = run(async () => {
+    syncQueued.current = null
     const r = await rpc<{ state: GameState; pending: Pending[]; pins: Record<string, string> }>('host_load', { p_game: gameId, p_token: token })
     let s: GameState | null = r.state?.started ? r.state : null
     if (!s) {
@@ -68,8 +76,8 @@ export default function Host({ gameId }: { gameId: string }) {
       setGame(await fetchGame(gameId))
       return
     }
+    const processed: { id: number; result: string }[] = []
     if (r.pending.length) {
-      const processed: { id: number; result: string }[] = []
       for (const a of r.pending) {
         if (a.from_host) {
           // Correction envoyée depuis l'onglet confidentiel
@@ -86,34 +94,23 @@ export default function Host({ gameId }: { gameId: string }) {
         }
         processed.push({ id: a.id, result: res.ok ? 'ok' : res.msg })
       }
-      await persist(s, processed)
-    } else {
-      setState(s)
     }
+    if (botsDue(s)) s = playBots(s)
+    if (s !== r.state || processed.length) await persist(s, processed)
+    else setState(s)
     setErr('')
-  }), [gameId, token, run, persist, setState])
+  })), [gameId, token, run, persist, setState])
 
   useEffect(() => {
     if (!sess) return
     fetchGame(gameId).then(setGame).catch(e => setErr(e.message))
     chan.current = gameChannel(gameId, ev => { if (ev === 'action') sync() })
     sync()
-    const t = setInterval(sync, 4000)
-    return () => { clearInterval(t); chan.current?.close() }
+    // Battement d'une seconde : synchro complète toutes les 4 s, ou dès que des robots doivent jouer.
+    let n = 0
+    const stop = startTicker(1000, () => { if (++n % 4 === 0 || botsDue(cur.current)) sync() })
+    return () => { stop(); chan.current?.close() }
   }, [gameId, sess, sync])
-
-  // Les robots jouent quelques secondes après le début de chaque phase, chacun à son rythme.
-  const phaseKey = state ? `${state.round}:${state.phase}:${state.finished}` : ''
-  useEffect(() => {
-    const s = cur.current
-    if (!s) return
-    const timers = s.teamIds.filter(id => botPending(s, id)).map(id => setTimeout(() => run(async () => {
-      const now = cur.current
-      if (!now || !botPending(now, id)) return
-      await persist(playBot(now, id))
-    }), 2500 + Math.random() * 6000))
-    return () => timers.forEach(clearTimeout)
-  }, [phaseKey, run, persist])
 
   if (!sess) return <NoAccess />
 
