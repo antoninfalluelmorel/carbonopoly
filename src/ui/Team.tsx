@@ -27,24 +27,40 @@ export default function Team({ teamId }: { teamId: string }) {
   const version = useRef(-1)
   const chan = useRef<ReturnType<typeof gameChannel> | null>(null)
 
+  // Une seule lecture à la fois ; une demande arrivée pendant ce temps relance une lecture à la fin.
+  const busy = useRef(false)
+  const again = useRef(false)
   const refresh = useCallback(async (force = false) => {
     if (!sess) return
+    if (busy.current) { again.current ||= force; return }
+    busy.current = true
     try {
-      const g = await fetchGame(sess.gameId)
-      setGame(g)
-      if (force || g.version !== version.current) {
+      if (force) {
+        // Annonce de l'animateur : partie et vue privée lues en parallèle (un aller-retour au lieu de deux).
+        const [g, v] = await Promise.all([fetchGame(sess.gameId), rpc<View>('get_team_view', { p_team: teamId, p_token: sess.token })])
         version.current = g.version
-        const v = await rpc<View>('get_team_view', { p_team: teamId, p_token: sess.token })
-        setView(v?.team ? v : null)
-        setSending(false)
+        setGame(g); setView(v?.team ? v : null); setSending(false)
+      } else {
+        const g = await fetchGame(sess.gameId)
+        setGame(g)
+        if (g.version !== version.current) {
+          version.current = g.version
+          const v = await rpc<View>('get_team_view', { p_team: teamId, p_token: sess.token })
+          setView(v?.team ? v : null)
+          setSending(false)
+        }
       }
       setErr('')
     } catch (e) { setErr((e as Error).message) }
+    finally {
+      busy.current = false
+      if (again.current) { again.current = false; refresh(true) }
+    }
   }, [sess, teamId])
 
   useEffect(() => {
     if (!sess) return
-    chan.current = gameChannel(sess.gameId, ev => { if (ev === 'state') refresh() })
+    chan.current = gameChannel(sess.gameId, ev => { if (ev === 'state') refresh(true) })
     refresh(true)
     const t = setInterval(refresh, 3000)
     return () => { clearInterval(t); chan.current?.close() }
