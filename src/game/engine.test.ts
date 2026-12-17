@@ -84,4 +84,60 @@ describe('moteur', () => {
     const served = Object.fromEntries(s.auction!.filter(l => l.supplier === 'reterre').map(l => [l.team, l.served]))
     expect(served).toEqual({ t2: 3, t1: 2, t0: 0 })
   })
+
+  it('à prix égal, sert l\'équipe qui a validé en premier', () => {
+    let s = newGame(teams(4), seeded(11))
+    while (phaseOf(s).id !== 'encheres') s = nextPhase(s)
+    const qty = s.suppliers.find(x => x.id === 'reterre')!.qty
+    for (const id of ['t2', 't0']) {
+      const r = applyAction(s, id, { type: 'bids', offers: [{ supplier: 'reterre', price: 6, qty }] })
+      if (!r.ok) throw new Error(r.msg); s = r.state
+    }
+    s.teams.t2.flags.ecosource = false; s.teams.t0.flags.ecosource = false
+    s = nextPhase(s)
+    const served = Object.fromEntries(s.auction!.filter(l => l.supplier === 'reterre').map(l => [l.team, l.served]))
+    expect(served).toEqual({ t2: qty, t0: 0 })
+  })
+
+  it('rend chaque validation définitive', () => {
+    let s = newGame(teams(3), seeded(13))
+    while (phaseOf(s).id !== 'encheres') s = nextPhase(s)
+    let r = applyAction(s, 't0', { type: 'bids', offers: [] })
+    if (!r.ok) throw new Error(r.msg); s = r.state
+    expect(applyAction(s, 't0', { type: 'bids', offers: [] }).ok).toBe(false)
+  })
+
+  it('adapte fournisseurs et quantités au nombre d\'équipes', () => {
+    const sup = (n: number) => {
+      let s = newGame(teams(n), seeded(17))
+      while (phaseOf(s).id !== 'encheres') s = nextPhase(s)
+      return s.suppliers
+    }
+    const s2 = sup(2), s4 = sup(4)
+    expect(s2.reduce((a, x) => a + x.qty, 0)).toBeLessThan(s4.reduce((a, x) => a + x.qty, 0))
+    expect(s2.length).toBeLessThan(s4.length)
+  })
+
+  it('permet de repiocher une fois puis de refuser un contrat', () => {
+    let s = newGame(teams(3), seeded(19))
+    while (phaseOf(s).id !== 'contrats') s = nextPhase(s)
+    const cash = s.teams.t0.cash
+    let r = applyAction(s, 't0', { type: 'contract', choice: 'redraw' })
+    if (!r.ok) throw new Error(r.msg); s = r.state
+    expect(s.teams.t0.cash).toBe(cash - 1)
+    expect(applyAction(s, 't0', { type: 'contract', choice: 'redraw' }).ok).toBe(false)
+    r = applyAction(s, 't0', { type: 'contract', choice: 'refuse' })
+    if (!r.ok) throw new Error(r.msg); s = r.state
+    expect(s.teams.t0.contracts.filter(c => !c.extra)).toHaveLength(0)
+    expect(applyAction(s, 't0', { type: 'contract', choice: 'accept' }).ok).toBe(false)
+  })
+
+  it('plafonne la production à la capacité des usines', () => {
+    let s = newGame(teams(3), seeded(23))
+    while (phaseOf(s).id !== 'production') s = nextPhase(s)
+    s.teams.t0.clay = [{ supplier: 'reterre', name: 'ReTerre', qty: 9, t: 0.5 }]
+    const r = applyAction(s, 't0', { type: 'production', clay: 9 })
+    if (!r.ok) throw new Error(r.msg)
+    expect(r.state.teams.t0.plan.clay).toBe(teamView(r.state, 't0').capacity)
+  })
 })

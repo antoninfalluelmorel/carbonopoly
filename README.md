@@ -13,6 +13,8 @@ Il suit le **Script de jeu v2** (déroulé détaillé d'une partie) et le cahier
 - **L'outil applique les règles** : enchères servies du plus offrant au moins offrant, fonctionnement et CO2 des usines, ratio carbone du tour, plafonds carbone des contrats, pénalités, réglementations et événements, pas d'emprunt.
 - **Le carbone est public, la trésorerie est cachée** : chaque équipe ne voit que sa propre trésorerie, la piste carbone est visible de tous.
 - **Fin de partie** : classement à la seule trésorerie puis une fois le carbone compté, courbes par année, trame de débriefing.
+- L'écran principal de l'animateur **peut être projeté** : il ne montre ni trésoreries, ni contrats, ni offres. Ces informations sont dans un **onglet confidentiel** (`#/animer/{id}/coulisses`), avec les codes PIN, le résultat des enchères, le journal et la correction de compte.
+- Chaque validation d'équipe (contrat, usines, offres, production, livraison) est **définitive**. Le contrat peut être accepté, refusé ou repioché une fois par an pour 1 k€.
 - L'animateur peut **annuler la dernière phase** et **corriger un compte** (carte jouée sur table, erreur de saisie).
 
 ## Comment c'est construit

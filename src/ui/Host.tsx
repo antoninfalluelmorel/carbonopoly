@@ -5,26 +5,24 @@ import type { GameRow, TeamRow } from '../lib/supabase'
 import { hostSession } from '../lib/store'
 import { FACTORIES, PARAMS, DECOR } from '../game/data'
 import {
-  adjust, applyAction, clayCount, isReady, newGame, nextPhase, phaseOf, publicView, teamView, yearOf,
+  adjust, applyAction, isReady, newGame, nextPhase, phaseOf, publicView, teamView, yearOf,
 } from '../game/engine'
 import type { Action, GameState, PublicView } from '../game/engine'
 import {
-  Co2Track, ContractCard, EndCharts, EventCard, Factories, Header, Modal, PhaseTrack, Ranking, RegCard, Timer, fmt, keur, tonnes,
+  Co2Track, EndCharts, EventCard, Factories, Header, Modal, PhaseTrack, Ranking, RegCard, Timer, fmt, keur, tonnes,
 } from './common'
 import { PHASES, regLabel } from './labels'
 
-interface Pending { id: number; team_id: string; payload: Action }
+interface Pending { id: number; team_id: string; payload: Action; from_host?: boolean }
 
 export default function Host({ gameId }: { gameId: string }) {
   const sess = useMemo(() => hostSession(gameId), [gameId])
   const [game, setGame] = useState<GameRow | null>(null)
   const [teams, setTeams] = useState<TeamRow[]>([])
   const [state, setState] = useState<GameState | null>(null)
-  const [pins, setPins] = useState<Record<string, string>>({})
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const [confirm, setConfirm] = useState<string[] | null>(null)
-  const [showAdjust, setShowAdjust] = useState(false)
   const [showDecor, setShowDecor] = useState(false)
   const queue = useRef<Promise<void>>(Promise.resolve())
   const undo = useRef<GameState[]>([])
@@ -49,7 +47,6 @@ export default function Host({ gameId }: { gameId: string }) {
   // Charge l'état et traite les décisions envoyées par les équipes.
   const sync = useCallback(() => run(async () => {
     const r = await rpc<{ state: GameState; pending: Pending[]; pins: Record<string, string> }>('host_load', { p_game: gameId, p_token: token })
-    setPins(r.pins ?? {})
     let s: GameState | null = r.state?.started ? r.state : null
     if (!s) {
       setState(null)
@@ -60,6 +57,13 @@ export default function Host({ gameId }: { gameId: string }) {
     if (r.pending.length) {
       const processed: { id: number; result: string }[] = []
       for (const a of r.pending) {
+        if (a.from_host) {
+          // Correction envoyée depuis l'onglet confidentiel
+          const p = a.payload
+          if (p.type === 'adjust' && s.teams[p.team]) s = adjust(s, p.team, Number(p.cash) || 0, Number(p.co2) || 0, String(p.note ?? '').slice(0, 80))
+          processed.push({ id: a.id, result: 'ok' })
+          continue
+        }
         const res = applyAction(s, a.team_id, a.payload)
         if (res.ok) s = res.state
         else if (s.teams[a.team_id]) {
@@ -122,7 +126,7 @@ export default function Host({ gameId }: { gameId: string }) {
 
   if (!game) return <><Header /><main className="wrap" style={{ paddingTop: 24 }}>{err ? <div className="error">{err}</div> : <p>Chargement…</p>}</main></>
 
-  if (!state) return <Lobby game={game} teams={teams} pins={pins} err={err} busy={busy} onStart={start} onRemove={id => run(async () => { await rpc('host_remove_team', { p_game: gameId, p_token: token, p_team: id }); setTeams(await fetchTeams(gameId)) })} onDecor={() => setShowDecor(true)} showDecor={showDecor} closeDecor={() => setShowDecor(false)} />
+  if (!state) return <Lobby game={game} teams={teams} err={err} busy={busy} onStart={start} onRemove={id => run(async () => { await rpc('host_remove_team', { p_game: gameId, p_token: token, p_team: id }); setTeams(await fetchTeams(gameId)) })} onDecor={() => setShowDecor(true)} showDecor={showDecor} closeDecor={() => setShowDecor(false)} />
 
   const pv = publicView(state)
   const ph = phaseOf(state)
@@ -133,6 +137,7 @@ export default function Host({ gameId }: { gameId: string }) {
       <Header>
         <span className="pill">Session {game.code}</span>
         <span className="pill">{game.name}</span>
+        <a className="btn small ghost" href={`#/animer/${gameId}/coulisses`} target="_blank" rel="noopener">Onglet confidentiel ↗</a>
       </Header>
       <main className="wrap">
         {state.finished ? (
@@ -166,31 +171,22 @@ export default function Host({ gameId }: { gameId: string }) {
                   <button className="btn brick big" onClick={askAdvance} disabled={busy}>{nextLabel} →</button>
                 </div>
               </div>
-              <h3 style={{ marginTop: 8 }}>Les briqueteries <small className="muted">(vue animateur : trésoreries visibles)</small></h3>
+              <h3 style={{ marginTop: 8 }}>Les briqueteries</h3>
+              <p className="muted" style={{ margin: 0 }}>Cet écran peut être projeté : il ne montre ni les trésoreries, ni les contrats, ni les offres. Ils sont dans l'onglet confidentiel.</p>
               <div className="teams-board">
-                {state.teamIds.map(id => {
-                  const t = state.teams[id]
-                  const ready = isReady(state, t)
-                  return (
-                    <div className="tcard" key={id} style={{ ['--c' as string]: t.color }}>
-                      <div className="row between">
-                        <h4>{t.name}</h4>
-                        {ph.decision && ph.id !== 'pioche' && <span className={`pill ${ready ? 'ok' : 'wait'}`}>{ready ? 'Décidé' : 'En attente'}</span>}
-                      </div>
-                      <small>{t.players.join(', ') || '—'} · PIN {pins[id] ?? '····'}</small>
-                      <Factories gaz={t.factories.filter(f => f.type === 'gaz').length} elec={t.factories.filter(f => f.type === 'elec').length} />
-                      <dl className="kv">
-                        <dt>Trésorerie</dt><dd>{keur(t.cash)}</dd>
-                        <dt>CO2 de l'année</dt><dd>{tonnes(t.co2Round + t.co2Extra)}</dd>
-                        <dt>CO2 cumulé</dt><dd>{tonnes(t.co2Total)}</dd>
-                        <dt>Argiles en stock</dt><dd>{clayCount(t)}</dd>
-                        <dt>Briques en stock</dt><dd>{t.bricks}</dd>
-                        {t.ratio != null && <><dt>Ratio du tour</dt><dd>{fmt(t.ratio, 2)} t/brique</dd></>}
-                        <dt>Cartes en main</dt><dd>{t.hand.length}</dd>
-                      </dl>
+                {pv.teams.map(t => (
+                  <div className="tcard" key={t.id} style={{ ['--c' as string]: t.color }}>
+                    <div className="row between">
+                      <h4>{t.name}</h4>
+                      {ph.decision && ph.id !== 'pioche' && <span className={`pill ${t.ready ? 'ok' : 'wait'}`}>{t.ready ? 'Validé' : 'En attente'}</span>}
                     </div>
-                  )
-                })}
+                    <Factories gaz={t.gaz} elec={t.elec} />
+                    <dl className="kv">
+                      <dt>CO2 de l'année</dt><dd>{tonnes(t.co2Round)}</dd>
+                      <dt>CO2 cumulé</dt><dd>{tonnes(t.co2Total)}</dd>
+                    </dl>
+                  </div>
+                ))}
               </div>
             </section>
             <aside className="stack">
@@ -204,10 +200,6 @@ export default function Host({ gameId }: { gameId: string }) {
                 {state.regulations.length ? state.regulations.map(r => <div key={r}><b>{regLabel(r).name}</b><br /><small>{regLabel(r).effect}</small></div>) : <small>Aucune réglementation pour l'instant.</small>}
                 {state.phase >= 1 && <EventCard id={state.event} />}
               </div>
-              <div className="card stack">
-                <div className="row between"><h3 style={{ margin: 0 }}>Journal</h3><button className="btn small ghost" onClick={() => setShowAdjust(true)}>Corriger un compte</button></div>
-                <div className="log">{[...state.log].reverse().map((l, i) => <div key={i}><small>{yearOf(l.round)}</small> · {l.text}</div>)}</div>
-              </div>
             </aside>
           </div>
         )}
@@ -219,13 +211,13 @@ export default function Host({ gameId }: { gameId: string }) {
           <div className="row"><button className="btn brick" onClick={advance}>Passer quand même</button><button className="btn ghost" onClick={() => setConfirm(null)}>Attendre</button></div>
         </Modal>
       )}
-      {showAdjust && <Adjust s={state} onClose={() => setShowAdjust(false)} onSave={(tid, cash, co2, note) => run(async () => { undo.current.push(state); await persist(adjust(state, tid, cash, co2, note)); setShowAdjust(false) })} />}
     </>
   )
 }
 
 function defaultText(id: string) {
   switch (id) {
+    case 'contrats': return 'le contrat tiré est accepté.'
     case 'usines': return 'les usines restent les mêmes.'
     case 'encheres': return "aucune argile achetée aux enchères."
     case 'production': return 'toutes les argiles utiles sont transformées.'
@@ -236,7 +228,6 @@ function defaultText(id: string) {
 
 function PhaseDetail({ s, pv }: { s: GameState; pv: PublicView }) {
   const ph = phaseOf(s)
-  const name = (id: string) => s.teams[id]?.name ?? id
   switch (ph.id) {
     case 'reglementation':
       return s.regDrawn ? <div className="drawn"><RegCard id={s.regDrawn} fresh /></div>
@@ -244,13 +235,7 @@ function PhaseDetail({ s, pv }: { s: GameState; pv: PublicView }) {
     case 'evenement':
       return <div className="drawn"><EventCard id={s.event} /></div>
     case 'contrats':
-      return (
-        <div className="drawn">
-          {s.order.map(id => s.teams[id].contracts.map(c => (
-            <div key={c.uid} className="stack" style={{ gap: 4 }}><b style={{ color: s.teams[id].color }}>{name(id)}</b><ContractCard c={c} /></div>
-          )))}
-        </div>
-      )
+      return <p className="note">Chaque équipe a reçu son contrat sur son écran. Elle peut l'accepter, le refuser ou en repiocher un autre pour 1 k€, une fois par an. Les contrats restent confidentiels.</p>
     case 'usines':
       return <p className="note">Usine à gaz : {keur(FACTORIES.gaz.price)}, fonctionnement {keur(s.event === 'gaz' ? 2 * (FACTORIES.gaz.run + (s.regulations.includes('quotas') ? 2 : 0)) : FACTORIES.gaz.run + (s.regulations.includes('quotas') ? 2 : 0))}/an, {FACTORIES.gaz.co2} t/an. Usine électrique : {keur(FACTORIES.elec.price - (s.event === 'subvention' ? 10 : 0))}, fonctionnement {keur(FACTORIES.elec.run)}/an, {FACTORIES.elec.co2} t/an. Revente : moitié du prix.</p>
     case 'pioche':
@@ -268,21 +253,15 @@ function PhaseDetail({ s, pv }: { s: GameState; pv: PublicView }) {
       )
     case 'production':
     case 'livraison':
-      return pv.auction ? <AuctionTable s={s} /> : null
+      return <p className="note">Le détail des enchères (qui a obtenu quoi, à quel prix) est dans l'onglet confidentiel.</p>
     case 'bilan':
       return (
         <div className="scroll">
           <table>
-            <thead><tr><th>Briqueterie</th><th className="num">Briques</th><th className="num">Ratio</th><th>Contrats</th><th className="num">CO2 année</th></tr></thead>
-            <tbody>{s.order.map(id => {
-              const t = s.teams[id]; const h = t.history[t.history.length - 1]
-              return (
-                <tr key={id}>
-                  <td><b>{t.name}</b></td><td className="num">{t.produced}</td><td className="num">{t.ratio != null ? fmt(t.ratio, 2) : '—'}</td>
-                  <td>{t.deliveries.map(d => <div key={d.contract}>{d.name} : <span className={`pill ${d.status === 'livré' ? 'ok' : 'bad'}`}>{d.status}</span></div>)}</td>
-                  <td className="num">{h ? tonnes(h.co2Round) : '—'}</td>
-                </tr>
-              )
+            <thead><tr><th>Briqueterie</th><th className="num">CO2 de l'année</th><th className="num">CO2 cumulé</th></tr></thead>
+            <tbody>{pv.teams.map(t => {
+              const h = t.history[t.history.length - 1]
+              return <tr key={t.id}><td><b>{t.name}</b></td><td className="num">{h ? tonnes(h.co2Round) : '—'}</td><td className="num">{tonnes(t.co2Total)}</td></tr>
             })}</tbody>
           </table>
         </div>
@@ -290,7 +269,7 @@ function PhaseDetail({ s, pv }: { s: GameState; pv: PublicView }) {
   }
 }
 
-function AuctionTable({ s }: { s: GameState }) {
+export function AuctionTable({ s }: { s: GameState }) {
   const lines = s.auction ?? []
   return (
     <details>
@@ -307,8 +286,8 @@ function AuctionTable({ s }: { s: GameState }) {
   )
 }
 
-function Lobby({ game, teams, pins, err, busy, onStart, onRemove, onDecor, showDecor, closeDecor }: {
-  game: GameRow; teams: TeamRow[]; pins: Record<string, string>; err: string; busy: boolean
+function Lobby({ game, teams, err, busy, onStart, onRemove, onDecor, showDecor, closeDecor }: {
+  game: GameRow; teams: TeamRow[]; err: string; busy: boolean
   onStart: () => void; onRemove: (id: string) => void; onDecor: () => void; showDecor: boolean; closeDecor: () => void
 }) {
   const [qr, setQr] = useState('')
@@ -333,7 +312,7 @@ function Lobby({ game, teams, pins, err, busy, onStart, onRemove, onDecor, showD
               {teams.map(t => (
                 <div key={t.id} className="tcard" style={{ ['--c' as string]: t.color }}>
                   <h4>{t.name}</h4>
-                  <small>{t.players.join(', ') || 'Aucun prénom'} · PIN {pins[t.id] ?? '····'}</small>
+                  <small>{t.players.join(', ') || 'Aucun prénom'}</small>
                   <button className="btn small ghost" onClick={() => onRemove(t.id)}>Retirer</button>
                 </div>
               ))}
@@ -363,7 +342,7 @@ function Lobby({ game, teams, pins, err, busy, onStart, onRemove, onDecor, showD
   )
 }
 
-function Adjust({ s, onClose, onSave }: { s: GameState; onClose: () => void; onSave: (t: string, cash: number, co2: number, note: string) => void }) {
+export function Adjust({ s, onClose, onSave }: { s: GameState; onClose: () => void; onSave: (t: string, cash: number, co2: number, note: string) => void }) {
   const [team, setTeam] = useState(s.teamIds[0])
   const [cash, setCash] = useState('0')
   const [co2, setCo2] = useState('0')

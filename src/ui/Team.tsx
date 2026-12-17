@@ -123,7 +123,7 @@ export default function Team({ teamId }: { teamId: string }) {
                 {err && <div className="error">{err}</div>}
                 <PhasePanel pv={pv} view={view} send={send} sending={sending} teamId={teamId} />
               </div>
-              {t.contracts.length > 0 && (
+              {t.contracts.length > 0 && pv.phaseId !== 'contrats' && (
                 <div className="stack">
                   <h3 style={{ margin: 0 }}>Vos contrats de l'année</h3>
                   <div className="drawn">{t.contracts.map(c => <ContractCard key={c.uid} c={c} />)}</div>
@@ -156,7 +156,6 @@ export default function Team({ teamId }: { teamId: string }) {
                   <div key={x.id} className="stack" style={{ gap: 4 }}>
                     <span className="row" style={{ gap: 6 }}><span className="dot" style={{ background: x.color }} /><b>{x.name}</b></span>
                     <Factories gaz={x.gaz} elec={x.elec} />
-                    {x.contracts.map(c => <small key={c.uid}>{c.name} · {c.bricks} briques{c.cap != null ? ` · plafond ${fmt(c.cap)} t` : ''}</small>)}
                   </div>
                 ))}
               </div>
@@ -208,8 +207,7 @@ function PhasePanel({ pv, view, send, sending, teamId }: { pv: PublicView; view:
       return pv.regDrawn ? <div className="drawn"><RegCard id={pv.regDrawn} fresh /></div> : <p className="note">Pas de réglementation la première année. À partir de l'an prochain, une nouvelle tombera chaque année.</p>
     case 'evenement':
       return <div className="drawn"><EventCard id={pv.event} /></div>
-    case 'contrats':
-      return t.contracts.length ? <div className="drawn">{t.contracts.map(c => <ContractCard key={c.uid} c={c} />)}</div> : <p>Tirage en cours…</p>
+    case 'contrats': return <ContractPanel view={view} send={send} sending={sending} />
     case 'usines': return <FactoryPanel view={view} send={send} sending={sending} />
     case 'pioche': return <PiochePanel pv={pv} view={view} send={send} sending={sending} teamId={teamId} />
     case 'encheres': return <BidPanel pv={pv} view={view} send={send} sending={sending} />
@@ -226,12 +224,38 @@ function PhasePanel({ pv, view, send, sending, teamId }: { pv: PublicView; view:
   }
 }
 
+function ContractPanel({ view, send, sending }: { view: View; send: (a: Action) => void; sending: boolean }) {
+  const t = view.team
+  const main = t.contracts.filter(c => !c.extra)
+  if (t.plan.contractDone) {
+    return main.length
+      ? <div className="stack"><p className="note" style={{ margin: 0 }}>Contrat accepté (définitif).</p><div className="drawn">{t.contracts.map(c => <ContractCard key={c.uid} c={c} />)}</div></div>
+      : <p className="note">Contrat refusé (définitif) : pas de client cette année, vos briques partiront au marché à {keur(view.prices.market)}.</p>
+  }
+  if (!main.length) return <p>Tirage en cours…</p>
+  return (
+    <div className="stack">
+      <div className="drawn">{t.contracts.map(c => <ContractCard key={c.uid} c={c} />)}</div>
+      <p className="note" style={{ margin: 0 }}>
+        Vous pouvez accepter ce contrat, le refuser (pas de client cette année, vos briques iront au marché) ou en piocher un autre pour {keur(PARAMS.redrawContractCost)}, une seule fois par an. Le nouveau contrat devra alors être accepté ou refusé. Chaque choix est définitif.
+      </p>
+      <div className="row">
+        <button className="btn brick" disabled={sending} onClick={() => send({ type: 'contract', choice: 'accept' })}>{sending ? 'Envoi…' : 'Accepter ce contrat'}</button>
+        <button className="btn ghost" disabled={sending || t.plan.redrawn || t.cash < PARAMS.redrawContractCost} onClick={() => send({ type: 'contract', choice: 'redraw' })}>
+          {t.plan.redrawn ? 'Déjà repioché cette année' : `Piocher un autre contrat (${keur(PARAMS.redrawContractCost)})`}
+        </button>
+        <button className="btn ghost" disabled={sending} onClick={() => send({ type: 'contract', choice: 'refuse' })}>Refuser</button>
+      </div>
+    </div>
+  )
+}
+
 function FactoryPanel({ view, send, sending }: { view: View; send: (a: Action) => void; sending: boolean }) {
   const t = view.team
   const [gaz, setGaz] = useState(0)
   const [elec, setElec] = useState(0)
   const [sell, setSell] = useState<string[]>([])
-  if (t.plan.factoriesDone) return <p className="note">Usines validées pour cette année. Le fonctionnement sera payé à la fin de la phase.</p>
+  if (t.plan.factoriesDone) return <p className="note">Usines validées (définitif). Le fonctionnement sera payé à la fin de la phase.</p>
   const elecFull = view.prices.elecFull
   const cost = gaz * view.prices.gaz + (elec ? view.prices.elec + (elec - 1) * elecFull : 0)
   const back = sell.reduce((a, id) => a + FACTORIES[t.factories.find(f => f.id === id)!.type].price / 2, 0)
@@ -270,7 +294,7 @@ function FactoryPanel({ view, send, sending }: { view: View; send: (a: Action) =
         Achat {keur(cost)} · revente +{keur(back)} → trésorerie {keur(after)}. Ensuite, fonctionnement de {kept.length + gaz + elec} usine(s) : <b>−{keur(run)}</b> et <b>+{co2} t</b> de CO2.
         {after - run < 0 && <><br /><b style={{ color: 'var(--red)' }}>Attention : pas assez pour payer le fonctionnement, des usines seront revendues d'office.</b></>}
       </p>
-      <button className="btn brick" disabled={sending || after < 0} onClick={() => send({ type: 'factories', buyGaz: gaz, buyElec: elec, sell })}>{sending ? 'Envoi…' : 'Valider mes usines'}</button>
+      <button className="btn brick" disabled={sending || after < 0} onClick={() => send({ type: 'factories', buyGaz: gaz, buyElec: elec, sell })}>{sending ? 'Envoi…' : 'Valider mes usines (définitif)'}</button>
     </div>
   )
 }
@@ -315,13 +339,19 @@ function PiochePanel({ pv, view, send, sending, teamId }: { pv: PublicView; view
 
 function BidPanel({ pv, view, send, sending }: { pv: PublicView; view: View; send: (a: Action) => void; sending: boolean }) {
   const t = view.team
-  const init = Object.fromEntries(pv.suppliers.map(s => {
-    const b = t.bids.find(x => x.supplier === s.id)
-    return [s.id, { price: String(b?.price ?? ''), qty: b?.qty ?? 0 }]
-  }))
-  const [bids, setBids] = useState<Record<string, { price: string; qty: number }>>(init)
+  const [bids, setBids] = useState<Record<string, { price: string; qty: number }>>({})
   const min = (id: string) => view.minPrices.find(m => m.id === id)?.min ?? 0
   const num = (s: string) => Number(s.replace(',', '.'))
+  if (t.plan.bidsDone) {
+    return (
+      <div className="stack">
+        <p className="note" style={{ margin: 0 }}>Offres envoyées (définitif). Les argiles seront attribuées à la fin de la phase : prix le plus haut d'abord, puis, à prix égal, l'équipe qui a validé la première.</p>
+        {t.bids.length
+          ? t.bids.map(b => <div key={b.supplier} className="row between"><span>{pv.suppliers.find(x => x.id === b.supplier)?.name ?? b.supplier}</span><b>{b.qty} argile(s) à {keur(b.price)}</b></div>)
+          : <p className="muted" style={{ margin: 0 }}>Aucune offre : vous n'achetez pas d'argile cette année.</p>}
+      </div>
+    )
+  }
   const total = pv.suppliers.reduce((a, s) => a + (bids[s.id]?.qty ? bids[s.id].qty * ((num(bids[s.id].price) || 0) + s.surcharge) : 0), 0)
   const set = (id: string, patch: Partial<{ price: string; qty: number }>) => setBids({ ...bids, [id]: { ...(bids[id] ?? { price: '', qty: 0 }), ...patch } })
   return (
@@ -341,10 +371,10 @@ function BidPanel({ pv, view, send, sending }: { pv: PublicView; view: View; sen
           )
         })}
       </div>
-      <p className="note" style={{ margin: 0 }}>Engagement maximal : <b>{keur(total)}</b> sur {keur(t.cash)}. Vous payez le prix proposé pour chaque argile obtenue. Vous pouvez renvoyer vos offres jusqu'à la fin de la phase.</p>
+      <p className="note" style={{ margin: 0 }}>Engagement maximal : <b>{keur(total)}</b> sur {keur(t.cash)}. Vous payez le prix proposé pour chaque argile obtenue. Le prix le plus haut est servi d'abord ; <b>à prix égal, l'équipe qui valide la première passe devant</b>. L'envoi est définitif.</p>
       <button className="btn brick" disabled={sending || total > t.cash + 1e-9}
         onClick={() => send({ type: 'bids', offers: pv.suppliers.map(s => ({ supplier: s.id, price: num(bids[s.id]?.price || String(min(s.id))), qty: bids[s.id]?.qty ?? 0 })).filter(o => o.qty > 0) })}>
-        {sending ? 'Envoi…' : t.bids.length ? 'Mettre à jour mes offres' : 'Envoyer mes offres secrètes'}
+        {sending ? 'Envoi…' : total > 0 ? 'Envoyer mes offres secrètes (définitif)' : "Ne rien acheter cette année (définitif)"}
       </button>
     </div>
   )
@@ -353,18 +383,26 @@ function BidPanel({ pv, view, send, sending }: { pv: PublicView; view: View; sen
 function ProductionPanel({ pv, view, send, sending }: { pv: PublicView; view: View; send: (a: Action) => void; sending: boolean }) {
   const t = view.team
   const best = Math.min(view.clay, view.capacity)
-  const [n, setN] = useState(t.plan.clay ?? best)
+  const [choice, setN] = useState<number | null>(null)
+  const n = choice ?? best // par défaut : tout ce que les usines peuvent transformer
   const fake = { event: pv.event } as GameState
-  const p = produce(fake, t, Math.min(n, view.clay))
+  const done = t.plan.clay != null
+  const p = produce(fake, t, done ? t.plan.clay! : Math.min(n, best))
   const ratio = p.bricks ? (t.co2Round / p.bricks) : null
   return (
     <div className="stack">
-      <div className="row">Argiles à transformer : <Stepper value={n} onChange={setN} max={view.clay} label="argiles à transformer" /> <small>sur {view.clay} en stock, {view.capacity} utiles au plus</small></div>
+      {done ? <p className="note" style={{ margin: 0 }}>Production validée (définitif) : {p.used} argiles transformées.</p> : (
+        <>
+          <div className="row">Argiles à transformer : <Stepper value={Math.min(n, best)} onChange={setN} max={best} label="argiles à transformer" /> <small>sur {view.clay} en stock</small></div>
+          {view.clay > view.capacity && n >= best && <p className="note" style={{ margin: 0 }}><b>Stop : vos usines sont pleines.</b> Elles transforment au plus {view.capacity} argiles cette année. Les {view.clay - view.capacity} autres restent en stock pour l'an prochain.</p>}
+          {view.clay === 0 && <p className="muted" style={{ margin: 0 }}>Pas d'argile en stock : rien à produire cette année.</p>}
+        </>
+      )}
       <p className="note" style={{ margin: 0 }}>
         → <b>{p.bricks} briques</b> avec {p.used} argiles. CO2 de l'année : {tonnes(t.co2Round)}, soit un ratio de <b>{ratio != null ? `${fmt(ratio, 2)} t/brique` : '—'}</b>.
         {t.contracts.filter(c => c.cap != null).map(c => <span key={c.uid}><br />{c.name} : plafond {fmt(c.cap!)} t {ratio != null && ratio <= c.cap! ? '✓ tenu' : '✗ dépassé'}</span>)}
       </p>
-      <button className="btn brick" disabled={sending} onClick={() => send({ type: 'production', clay: n })}>{sending ? 'Envoi…' : 'Valider la production'}</button>
+      {!done && <button className="btn brick" disabled={sending} onClick={() => send({ type: 'production', clay: Math.min(n, best) })}>{sending ? 'Envoi…' : 'Valider la production (définitif)'}</button>}
     </div>
   )
 }
@@ -373,14 +411,15 @@ function DeliveryPanel({ view, send, sending }: { view: View; send: (a: Action) 
   const t = view.team
   const need = t.contracts.reduce((a, c) => a + c.bricks, 0)
   const spare = Math.max(0, t.bricks - need)
-  const [keep, setKeep] = useState(Math.min(t.plan.keep ?? 0, spare))
+  const [keep, setKeep] = useState(0)
+  if (t.plan.keep != null) return <p className="note">Livraison validée (définitif) : {Math.min(t.plan.keep, spare)} brique(s) gardée(s) pour l'an prochain, le reste en trop part au marché.</p>
   return (
     <div className="stack">
       <p style={{ margin: 0 }}>Vous avez <b>{t.bricks} briques</b> pour <b>{need}</b> à livrer. Vos contrats sont réglés automatiquement à la fin de la phase, les contrats à plafond carbone d'abord.</p>
       {spare > 0 ? (
         <div className="row">Briques en trop à garder pour l'an prochain : <Stepper value={keep} onChange={setKeep} max={spare} label="briques gardées" /> <small>les {spare - keep} autres partent au marché à {keur(view.prices.market)}</small></div>
       ) : <p className="muted" style={{ margin: 0 }}>Pas de brique en trop.</p>}
-      <button className="btn brick" disabled={sending} onClick={() => send({ type: 'delivery', keep })}>{sending ? 'Envoi…' : 'Valider la livraison'}</button>
+      <button className="btn brick" disabled={sending} onClick={() => send({ type: 'delivery', keep })}>{sending ? 'Envoi…' : 'Valider la livraison (définitif)'}</button>
     </div>
   )
 }

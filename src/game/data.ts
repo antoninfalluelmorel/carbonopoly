@@ -9,6 +9,7 @@ export const PARAMS = {
   factoryCapacity: 4,
   co2PriceStart: 260, // €/t
   extraCardCost: 1,
+  redrawContractCost: 1, // repiocher un contrat
   marketPrice: 7,
   missingPenalty: 7,
   capPenaltyPerBrick: 2.5,
@@ -18,7 +19,8 @@ export type FactoryType = 'gaz' | 'elec'
 
 export const FACTORIES: Record<FactoryType, { name: string; price: number; run: number; co2: number }> = {
   gaz: { name: 'Usine à gaz', price: 35, run: 4, co2: 10 },
-  elec: { name: 'Usine électrique', price: 60, run: 5.5, co2: 2 },
+  // L'électrique coûte plus cher à l'achat mais moins cher à faire tourner (retour de la partie test).
+  elec: { name: 'Usine électrique', price: 60, run: 2.5, co2: 2 },
 }
 
 export interface SupplierDef {
@@ -26,7 +28,7 @@ export interface SupplierDef {
   name: string
   origin: string
   qty: number
-  qty3?: number // quantité à 3 équipes
+  minTeams?: number // fournisseur présent seulement à partir de ce nombre d'équipes
   t: number // émissions comptées par argile
   realT?: number
   min: number // prix minimum par argile
@@ -34,10 +36,10 @@ export interface SupplierDef {
 }
 
 export const SUPPLIERS: SupplierDef[] = [
-  { id: 'terra', name: 'Terra Import', origin: 'Import lointain', qty: 9, qty3: 6, t: 4, realT: 3, min: 2, data: false },
-  { id: 'centre', name: 'Argiles du Centre', origin: 'Industriel national', qty: 8, t: 2.5, min: 2.75, data: true },
+  { id: 'terra', name: 'Terra Import', origin: 'Import lointain', qty: 9, t: 4, realT: 3, min: 2, data: false },
+  { id: 'centre', name: 'Argiles du Centre', origin: 'Industriel national', qty: 8, minTeams: 3, t: 2.5, min: 2.75, data: true },
   { id: 'carriere', name: 'Carrière locale', origin: 'Exploitant régional', qty: 6, t: 1.5, min: 3.75, data: true },
-  { id: 'reterre', name: 'ReTerre', origin: 'Terre de réemploi', qty: 5, t: 0.5, min: 3.5, data: true },
+  { id: 'reterre', name: 'ReTerre', origin: 'Terre de réemploi', qty: 5, t: 0.5, min: 4, data: true },
 ]
 
 export const BONUS_SUPPLIER: SupplierDef = {
@@ -148,10 +150,10 @@ export const PHASES: PhaseDef[] = [
     say: '« Événement de l’année : … »',
     host: "L'outil tire une carte Événement (au tour 1, « Lancement de l'activité »). Elle ne vaut que pour ce tour.",
     team: 'Un événement climatique ou géopolitique touche tout le monde, pour ce tour seulement.' },
-  { id: 'contrats', n: 3, name: 'Contrats', temps: "Appel d'offres", minutes: 2, decision: false,
+  { id: 'contrats', n: 3, name: 'Contrats', temps: "Appel d'offres", minutes: 2, decision: true,
     say: '« Vous connaissez maintenant votre client. Choisissez vos usines en conséquence : vous n’avez pas encore acheté votre argile. Une livraison incomplète ou un plafond carbone dépassé vous coûteront cher. »',
-    host: "L'outil tire un contrat par équipe dans le paquet de l'année, dans l'ordre du tour. Chaque équipe lit le sien à voix haute.",
-    team: 'Lisez votre contrat : client, nombre de briques, prix et plafond carbone éventuel.' },
+    host: "L'outil tire un contrat par équipe dans le paquet de l'année. Chaque équipe l'accepte, le refuse ou en repioche un autre pour 1 k€.",
+    team: 'Lisez votre contrat. Acceptez-le, refusez-le, ou repiochez-en un autre pour 1 k€ (une fois par an). Ce choix est définitif.' },
   { id: 'usines', n: 4, name: 'Usines', temps: "Appel d'offres", minutes: 3, decision: true,
     say: '« Chaque usine que vous gardez vous coûte et émet, qu’elle tourne ou non. Une usine à gaz pèse dans votre ratio carbone même si elle ne produit rien. »',
     host: "Les équipes achètent ou revendent leurs usines. À la fin de la phase, l'outil fait payer le fonctionnement et compte le CO2 de toutes les usines.",
