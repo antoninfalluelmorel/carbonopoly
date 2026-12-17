@@ -58,22 +58,23 @@ export const BONUS_SUPPLIER: SupplierDef = {
 export type ClientKind = 'standard' | 'bas' | 'engage' | 'grand' | 'grandbas'
 
 export const CLIENTS: Record<ClientKind, { name: string; price: number; cap: number | null; missing: number }> = {
-  standard: { name: 'Client standard', price: 9, cap: null, missing: 7 },
-  bas: { name: 'Client bas carbone', price: 11.5, cap: 4, missing: 7 },
-  engage: { name: 'Client engagé', price: 15, cap: 2.5, missing: 7 },
-  grand: { name: 'Grand compte', price: 8, cap: null, missing: 14 },
-  grandbas: { name: 'Grand compte bas carbone', price: 10.5, cap: 4, missing: 14 },
+  standard: { name: 'Client standard', price: 10, cap: null, missing: 7 },
+  bas: { name: 'Client bas carbone', price: 12.5, cap: 4, missing: 7 },
+  engage: { name: 'Client engagé', price: 16, cap: 2.5, missing: 7 },
+  grand: { name: 'Grand compte', price: 9, cap: null, missing: 14 },
+  grandbas: { name: 'Grand compte bas carbone', price: 11.5, cap: 4, missing: 14 },
 }
 
 // Six paquets, un par année. `star` = retiré à 3 équipes.
+// Les contrats grossissent d'année en année : il faut investir dans des usines pour suivre (équilibrage du 17/12).
 export const CONTRACT_DECKS: { kind: ClientKind; bricks: number; star?: boolean }[][] = [
   // Quelques petits contrats à plafond dès le début (au hasard dans le paquet) : investir tôt peut payer.
-  [{ kind: 'standard', bricks: 2 }, { kind: 'standard', bricks: 2 }, { kind: 'standard', bricks: 3 }, { kind: 'bas', bricks: 2, star: true }],
-  [{ kind: 'standard', bricks: 3 }, { kind: 'standard', bricks: 3, star: true }, { kind: 'bas', bricks: 3 }, { kind: 'bas', bricks: 3 }],
-  [{ kind: 'standard', bricks: 4, star: true }, { kind: 'bas', bricks: 4 }, { kind: 'bas', bricks: 4 }, { kind: 'engage', bricks: 3 }],
+  [{ kind: 'standard', bricks: 2 }, { kind: 'standard', bricks: 3 }, { kind: 'standard', bricks: 3 }, { kind: 'bas', bricks: 2, star: true }],
+  [{ kind: 'standard', bricks: 4 }, { kind: 'standard', bricks: 4, star: true }, { kind: 'bas', bricks: 3 }, { kind: 'bas', bricks: 4 }],
   [{ kind: 'standard', bricks: 5, star: true }, { kind: 'bas', bricks: 5 }, { kind: 'bas', bricks: 5 }, { kind: 'engage', bricks: 4 }],
-  [{ kind: 'grand', bricks: 8 }, { kind: 'bas', bricks: 6 }, { kind: 'bas', bricks: 6, star: true }, { kind: 'engage', bricks: 5 }],
-  [{ kind: 'grandbas', bricks: 8 }, { kind: 'bas', bricks: 6, star: true }, { kind: 'engage', bricks: 6 }, { kind: 'engage', bricks: 6 }],
+  [{ kind: 'standard', bricks: 7, star: true }, { kind: 'bas', bricks: 6 }, { kind: 'bas', bricks: 7 }, { kind: 'engage', bricks: 5 }],
+  [{ kind: 'grand', bricks: 10 }, { kind: 'bas', bricks: 8 }, { kind: 'bas', bricks: 8, star: true }, { kind: 'engage', bricks: 6 }],
+  [{ kind: 'grandbas', bricks: 12 }, { kind: 'bas', bricks: 9, star: true }, { kind: 'engage', bricks: 8 }, { kind: 'engage', bricks: 8 }],
 ]
 
 export type CardKind = 'outil' | 'coup'
