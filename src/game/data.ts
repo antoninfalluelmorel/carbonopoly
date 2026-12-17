@@ -15,7 +15,10 @@ export const PARAMS = {
   marketPrice: 5, // revente directe moins intéressante (retours du 17/12)
   marketPriceHigh: 7, // événement « Demande en hausse »
   missingPenalty: 7,
-  capPenaltyPerBrick: 2.5,
+  capOverPrice: 5, // plafond carbone dépassé : les briques sont payées 5 k€ au lieu du prix du contrat
+  loanStep: 10, // emprunts par tranche de 10 k€
+  loanRate: 0.2, // 20 % d'intérêts par an, payés au début de la phase Finance
+  supplyGrowth: 0.1, // +10 % d'argile proposée chaque année (hors événements)
 }
 
 export type FactoryType = 'gaz' | 'elec'
@@ -97,10 +100,10 @@ export const PIOCHE: CardDef[] = [
   { id: 'reemploi', icon: '🧱', name: 'Réemploi', count: 3, kind: 'outil', axis: 'Économie circulaire', effect: 'Récupérez 2 argiles de réemploi (0,5 t chacune).', reality: 'Filières de réemploi des matériaux' },
   { id: 'audit', icon: '⚡', name: 'Audit énergétique', count: 2, kind: 'outil', axis: 'Production', until: 'usines', effect: "Cette année, le fonctionnement de vos usines coûte 2 k€ de moins (après tous les autres effets).", reality: 'Audit énergétique obligatoire des grandes entreprises' },
   { id: 'cadre', icon: '📝', name: 'Contrat-cadre', count: 2, kind: 'outil', axis: 'Vente', until: 'livraison', effect: 'Ajoutez un contrat de 3 briques à 8 k€ la brique, sans plafond carbone, à livrer cette année.', reality: 'Accords-cadres avec les clients' },
-  { id: 'fidele', icon: '💚', name: 'Client fidèle', count: 2, kind: 'outil', axis: 'Vente', until: 'livraison', effect: 'Cette année, +1 k€ par brique livrée sur un contrat à plafond carbone.', reality: 'Clients qui valorisent la performance carbone' },
+  { id: 'fidele', icon: '💚', name: 'Client fidèle', count: 2, kind: 'outil', axis: 'Vente', until: 'livraison', effect: 'Cette année, +1 k€ par brique livrée sur un contrat à plafond carbone respecté.', reality: 'Clients qui valorisent la performance carbone' },
   { id: 'aide', icon: '🏛️', name: 'Aide à la décarbonation', count: 2, kind: 'outil', axis: 'Production', effect: "Votre prochaine usine électrique coûte 15 k€ de moins (cumulable avec une subvention).", reality: "Aides publiques à la décarbonation de l'industrie" },
   { id: 'veille', icon: '🔭', name: 'Veille réglementaire', count: 2, kind: 'outil', axis: 'Réglementation', effect: 'Regardez en secret la prochaine réglementation.', reality: 'Anticiper coûte moins cher que subir' },
-  { id: 'denonciation', icon: '📢', name: 'Dénonciation de greenwashing', count: 2, kind: 'coup', axis: 'Coup bas', effect: 'La cible paie 3 k€ et ne touche pas le bonus « Client fidèle » cette année.', reality: "Directive européenne contre l'écoblanchiment (2024)", needsTarget: true },
+  { id: 'denonciation', icon: '📢', name: 'Dénonciation de greenwashing', count: 2, kind: 'coup', axis: 'Coup bas', effect: 'La cible paie 3 k€. Si elle a joué « Client fidèle » cette année, elle perd ce bonus.', reality: "Directive européenne contre l'écoblanchiment (2024)", needsTarget: true },
   { id: 'enjolivee', icon: '🎭', name: 'Donnée enjolivée', count: 2, kind: 'coup', axis: 'Coup bas', effect: 'La cible ajoute 5 t à ses émissions.', reality: 'Une donnée fournisseur se vérifie', needsTarget: true },
   { id: 'panne', icon: '🔧', name: "Panne d'usine", count: 2, kind: 'coup', axis: 'Coup bas', until: 'production', effect: "Cette année, une usine de la cible ne transforme que 2 argiles.", reality: 'Un outil vieillissant coûte en disponibilité', needsTarget: true },
   { id: 'rupture', icon: '🚚', name: 'Rupture logistique', count: 2, kind: 'coup', axis: 'Coup bas', effect: "La cible perd 2 argiles de son stock, ou paie 2 k€ par argile qu'elle n'a pas.", reality: 'Diversifier ses approvisionnements', needsTarget: true },
@@ -136,7 +139,7 @@ export const EVENTS: EventDef[] = [
 ]
 
 export type PhaseId =
-  | 'reglementation' | 'evenement' | 'contrats' | 'usines' | 'pioche'
+  | 'reglementation' | 'evenement' | 'contrats' | 'usines' | 'pioche' | 'finance'
   | 'encheres' | 'production' | 'livraison' | 'bilan'
 
 export interface PhaseDef {
@@ -168,23 +171,27 @@ export const PHASES: PhaseDef[] = [
     say: "« Une carte offerte pour chacun, une de plus pour 1 k€. Gardez-les en main : elles se jouent quand vous voulez. »",
     host: "L'outil donne une carte à chaque équipe. Une carte de plus coûte 1 k€, seulement pendant cette phase. Les cartes se jouent à tout moment de l'année.",
     team: 'Une carte offerte, une de plus pour 1 k€. Vos cartes se jouent à tout moment.' },
-  { id: 'usines', n: 5, name: 'Usines', temps: "Appel d'offres", minutes: 3, decision: true,
+  { id: 'finance', n: 5, name: 'Finance', temps: 'Investissement', minutes: 2, decision: false,
+    say: '« Besoin de cash ? La banque prête par tranches de 10 k€, à 20 % par an. Et on ne rembourse qu’ici. »',
+    host: "Les intérêts des emprunts (20 %) sont payés en entrant dans la phase. Les équipes peuvent emprunter ou rembourser par tranches de 10 k€. Une équipe à découvert emprunte d'office.",
+    team: 'Empruntez ou remboursez, par tranches de 10 k€.' },
+  { id: 'usines', n: 6, name: 'Usines', temps: 'Investissement', minutes: 3, decision: true,
     say: '« Chaque usine que vous gardez vous coûte et émet, qu’elle tourne ou non. Une usine à gaz pèse dans votre ratio carbone même si elle ne produit rien. »',
     host: "Les équipes achètent ou revendent leurs usines. À la fin de la phase, l'outil fait payer le fonctionnement et compte le CO2 de toutes les usines.",
     team: 'Achetez ou revendez vos usines.' },
-  { id: 'encheres', n: 6, name: 'Achats aux enchères', temps: 'Achats', minutes: 5, decision: true,
+  { id: 'encheres', n: 7, name: 'Achats aux enchères', temps: 'Achats', minutes: 5, decision: true,
     say: '« L’entreprise qui achète est responsable des émissions de ce qu’elle achète. Un fournisseur qui ne publie pas sa donnée environnementale est compté au prix fort. »',
     host: "Les fournisseurs du tour sont révélés. Les équipes saisissent leurs offres secrètes. À la fin de la phase, l'outil sert les offres du prix le plus haut au plus bas.",
     team: 'Offres secrètes. Le plus offrant est servi en premier ; à prix égal, le premier à valider.' },
-  { id: 'production', n: 7, name: 'Production', temps: 'Production', minutes: 2, decision: true,
+  { id: 'production', n: 8, name: 'Production', temps: 'Production', minutes: 2, decision: true,
     say: '« Une usine qui tourne en dessous de sa capacité émet autant pour moins de briques : votre ratio monte. »',
     host: "Les équipes choisissent combien d'argiles transformer. À la fin de la phase, l'outil calcule les briques et le ratio carbone.",
     team: "Choisissez combien d'argiles transformer." },
-  { id: 'livraison', n: 8, name: 'Livraison', temps: 'Livraison', minutes: 2, decision: true,
+  { id: 'livraison', n: 9, name: 'Livraison', temps: 'Livraison', minutes: 2, decision: true,
     say: '« Vous avez peut-être produit des briques très propres. Mais c’est l’entreprise entière qui doit tenir le plafond, pas seulement ces briques-là. »',
     host: "Chaque équipe livre ses contrats un par un et choisit combien de briques vendre au marché. À la fin de la phase, les contrats non livrés le sont d'office.",
     team: 'Livrez vos contrats, puis vendez au marché si vous voulez.' },
-  { id: 'bilan', n: 9, name: 'Bilan', temps: 'Livraison', minutes: 3, decision: false,
+  { id: 'bilan', n: 10, name: 'Bilan', temps: 'Livraison', minutes: 3, decision: false,
     say: '« Fin de l’année… » puis une question courte sur l’année écoulée.',
     host: "L'outil met à jour la piste carbone et les comptes. Posez la question du tour.",
     team: 'Fin de l’année. Jetez un œil à votre tableau de bord.' },

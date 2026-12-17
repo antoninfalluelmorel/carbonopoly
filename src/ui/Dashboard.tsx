@@ -8,7 +8,7 @@ import { fmt, keur, tonnes } from './common'
 
 const FLOW_LABEL: Record<typeof FLOW_KEYS[number], string> = {
   ventes: 'Ventes aux clients', marche: 'Ventes au marché', argile: "Achats d'argile", usines: 'Achats et ventes d’usines',
-  fonctionnement: 'Fonctionnement des usines', cartes: 'Cartes et contrats piochés', penalites: 'Pénalités et amendes', autres: 'Corrections, remise à zéro',
+  fonctionnement: 'Fonctionnement des usines', cartes: 'Cartes et contrats piochés', penalites: 'Pénalités et amendes', emprunts: 'Emprunts et remboursements', interets: 'Intérêts', autres: 'Corrections, remise à zéro',
 }
 // Trois origines du CO2 (palette catégorielle validée : 3 couleurs distinguables, daltonisme compris).
 const CO2_GROUPS = [
@@ -73,8 +73,8 @@ export default function Dashboard({ view, pv }: { view: TeamView; pv: PublicView
         </div>
         <div className="card stack">
           <h3 style={{ margin: 0 }}>Votre score, poste par poste</h3>
-          <p className="muted" style={{ margin: 0 }}>Trésorerie + moitié du prix des usines − CO2 cumulé × prix du carbone ({pv.co2Price} €/t).</p>
-          <ScoreBars cash={view.score.cash} factories={view.score.factories} carbon={view.score.carbon} total={view.score.total} />
+          <p className="muted" style={{ margin: 0 }}>Trésorerie + moitié du prix des usines − CO2 cumulé × prix du carbone ({pv.co2Price} €/t) − dette.</p>
+          <ScoreBars cash={view.score.cash} factories={view.score.factories} carbon={view.score.carbon} debt={view.score.debt} total={view.score.total} />
         </div>
       </div>
 
@@ -173,8 +173,8 @@ function FlowBars({ flows }: { flows: Flows }) {
   )
 }
 
-function ScoreBars({ cash, factories, carbon, total }: { cash: number; factories: number; carbon: number; total: number }) {
-  return <FlowBarsRaw rows={[['Trésorerie', cash], ['Usines (moitié du prix)', factories], ['Carbone', -carbon], ['Score', total]]} />
+function ScoreBars({ cash, factories, carbon, debt, total }: { cash: number; factories: number; carbon: number; debt: number; total: number }) {
+  return <FlowBarsRaw rows={[['Trésorerie', cash], ['Usines (moitié du prix)', factories], ['Carbone', -carbon], ...(debt ? [['Dette', -debt] as [string, number]] : []), ['Score', total]]} />
 }
 function FlowBarsRaw({ rows }: { rows: [string, number][] }) {
   const max = Math.max(1, ...rows.map(r => Math.abs(r[1])))

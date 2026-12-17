@@ -7,7 +7,7 @@ import { cardDef, produce } from '../game/engine'
 import type { Action, GameState, PublicView, TeamView } from '../game/engine'
 import {
   Co2Track, ContractCard, EndCharts, EventCard, Factories, FactorySchema, CapacityGauge, Header, PhaseSplash, PhaseTrack,
-  PiocheCard, Ranking, RegCard, ShareChart, Stamp, Stepper, Timer, fmt, keur, tonnes,
+  InfoTip, PiocheCard, Ranking, RegCard, ShareChart, Stamp, Stepper, Timer, fmt, keur, tonnes,
 } from './common'
 import { PHASES, regLabel } from './labels'
 import { Arrow, Brick, CardIco, Clay, Cloud, Doc, Money, Pile } from './icons'
@@ -159,7 +159,7 @@ export default function Team({ teamId }: { teamId: string }) {
                 <h3>En vigueur</h3>
                 {pv.regulations.length ? pv.regulations.map(r => <div key={r} title={regLabel(r).reality}><b>{regLabel(r).name}</b><br /><small>{regLabel(r).effect}</small></div>) : <small>Aucune réglementation pour l'instant.</small>}
                 {t.peek && <p className="note" style={{ margin: 0 }}>🔭 Prochaine réglementation : <b>{regLabel(t.peek).name}</b>.</p>}
-                {pv.phase >= 1 && <EventCard id={pv.event} />}
+                {pv.phase >= 1 && <EventCard id={pv.event} text={pv.eventText} />}
               </div>
               <div className="card stack">
                 <h3>Les autres briqueteries</h3>
@@ -200,6 +200,7 @@ function Resources({ view, pv }: { view: View; pv: PublicView }) {
         <div className="res-item wide"><Clay size={30} /><b>{view.clay} <small>argile{view.clay > 1 ? 's' : ''}</small></b><Pile n={view.clay} icon={Clay} label="argiles" /></div>
         <div className="res-item wide"><Brick size={30} /><b>{t.bricks} <small>brique{t.bricks > 1 ? 's' : ''}</small></b><Pile n={t.bricks} icon={Brick} label="briques" /></div>
         <div className="res-item"><Doc size={28} /><b>{toDeliver}</b><small>briques à livrer</small></div>
+        {(t.debt ?? 0) > 0 && <div className="res-item wide" title={`${PARAMS.loanRate * 100} % d'intérêts par an, payés à la phase Finance`}><span className="ico" style={{ fontSize: 24 }}>🏦</span><b>{keur(t.debt ?? 0)}</b><small>de dette · {keur((t.debt ?? 0) * PARAMS.loanRate)} d'intérêts par an</small></div>}
         <div className="res-item"><CardIco size={28} /><b>{t.hand.length}</b><small>carte{t.hand.length > 1 ? 's' : ''} en main</small></div>
       </div>
     </div>
@@ -225,10 +226,11 @@ function PhasePanel({ pv, view, send, sending, openDash }: { pv: PublicView; vie
     case 'reglementation':
       return pv.regDrawn ? <div className="drawn"><RegCard id={pv.regDrawn} fresh /></div> : <p className="note">Pas de réglementation la première année.</p>
     case 'evenement':
-      return <div className="drawn"><EventCard id={pv.event} /></div>
+      return <div className="drawn"><EventCard id={pv.event} text={pv.eventText} /></div>
     case 'contrats': return <ContractPanel view={view} send={send} sending={sending} />
     case 'usines': return <FactoryPanel view={view} send={send} sending={sending} />
     case 'pioche': return <PiochePanel view={view} send={send} sending={sending} />
+    case 'finance': return <FinancePanel view={view} send={send} sending={sending} />
     case 'encheres': return <BidPanel pv={pv} view={view} send={send} sending={sending} />
     case 'production': return <ProductionPanel pv={pv} view={view} send={send} sending={sending} />
     case 'livraison': return <DeliveryPanel view={view} send={send} sending={sending} />
@@ -274,7 +276,10 @@ function ContractPanel({ view, send, sending }: { view: View; send: Send; sendin
           <span className="pill">{maxed ? 'Plus possible' : cost ? keur(cost) : 'Gratuit'}</span>
         </button>
       </div>
-      <p className="muted" style={{ margin: 0 }}><Brick size={18} /> {accepted} brique{accepted > 1 ? 's' : ''} à livrer avec vos contrats acceptés.</p>
+      <div className="row between">
+        <span className="muted row" style={{ gap: 4 }}><Brick size={18} /> {accepted} à livrer</span>
+        {t.contracts.some(c => c.status === 'pending') && <button className="btn small ghost" disabled={sending} onClick={() => send({ type: 'contract', choice: 'none' })}>Refuser les contrats en attente</button>}
+      </div>
     </div>
   )
 }
@@ -288,12 +293,37 @@ function PiochePanel({ view, send, sending }: { view: View; send: Send; sending:
         <span>{t.flags.extraDraw ? 'Carte en plus piochée' : 'Piocher une carte de plus'}</span>
         {!t.flags.extraDraw && <span className="pill">{keur(PARAMS.extraCardCost)}</span>}
       </button>
-      <p className="muted" style={{ alignSelf: 'center', margin: 0, flex: '1 1 200px' }}>Vos cartes sont juste en dessous. Elles se jouent quand vous voulez, tant qu'elles ont un effet.</p>
+
     </div>
   )
 }
 
 /** La main de l'équipe : toujours visible, chaque carte se joue à tout moment. */
+function FinancePanel({ view, send, sending }: { view: View; send: Send; sending: boolean }) {
+  const t = view.team
+  const debt = t.debt ?? 0
+  const step = PARAMS.loanStep
+  return (
+    <div className="stack">
+      <div className="card-row">
+        <div className="gcard">
+          <h4 className="row" style={{ gap: 6 }}><span style={{ fontSize: 22 }}>🏦</span> Votre dette <InfoTip>{PARAMS.loanRate * 100} % d'intérêts par an, payés au début de chaque phase Finance. On ne rembourse qu'ici. Une équipe à découvert emprunte d'office.</InfoTip></h4>
+          <b className="big-n">{keur(debt)}</b>
+          <small className="muted">{debt ? `${keur(debt * PARAMS.loanRate)} d'intérêts l'an prochain` : 'Aucun emprunt'}</small>
+        </div>
+        <div className="gcard">
+          <h4 className="row" style={{ gap: 6 }}><Money /> Trésorerie</h4>
+          <b className="big-n">{keur(t.cash)}</b>
+        </div>
+      </div>
+      <div className="actions">
+        <button className="btn" disabled={sending} onClick={() => send({ type: 'loan', tranches: 1 })}>Emprunter {keur(step)}</button>
+        <button className="btn ghost" disabled={sending || debt < step || t.cash < step} onClick={() => send({ type: 'loan', tranches: -1 })}>Rembourser {keur(step)}</button>
+      </div>
+    </div>
+  )
+}
+
 function Hand({ pv, view, send, sending, teamId }: { pv: PublicView; view: View; send: Send; sending: boolean; teamId: string }) {
   const t = view.team
   const [targets, setTargets] = useState<Record<string, string>>({})
@@ -519,7 +549,7 @@ function DeliveryPanel({ view, send, sending }: { view: View; send: Send; sendin
               <ContractCard key={c.uid} c={c} delivery={d}>
                 {!d && (
                   <>
-                    {capKo && <small className="error" style={{ margin: 0 }}>Ratio {t.ratio != null ? fmt(t.ratio, 2) : '—'} t : plafond dépassé</small>}
+                    {capKo && <small className="error" style={{ margin: 0 }}>Ratio {t.ratio != null ? fmt(t.ratio, 2) : '—'} t : payé {keur(PARAMS.capOverPrice)} la brique</small>}
                     {!capKo && short > 0 && <small className="error" style={{ margin: 0 }}>Il manque {short} brique{short > 1 ? 's' : ''} (−{keur(short * c.missing)})</small>}
                     <button className="btn small brick" disabled={sending} onClick={() => send({ type: 'deliver', uid: c.uid })}>Livrer</button>
                   </>
@@ -534,11 +564,11 @@ function DeliveryPanel({ view, send, sending }: { view: View; send: Send; sendin
         <h4>Vente au marché · {keur(view.prices.market)} la brique</h4>
         {sold != null ? <p>{sold ? `${sold} brique(s) vendue(s), +${keur(sold * view.prices.market)}.` : 'Rien de vendu : vos briques restent en stock.'}</p> : (
           <>
-            {left.length > 0 && <small className="muted">Pensez à garder {leftNeed} brique{leftNeed > 1 ? 's' : ''} pour vos contrats pas encore livrés.</small>}
             <div className="row">
               <Stepper value={Math.min(sell, t.bricks)} onChange={setSell} max={t.bricks} label="briques à vendre" />
               <span className="row" style={{ gap: 4 }}><Money size={18} /> +{keur(Math.min(sell, t.bricks) * view.prices.market)}</span>
               <button className="btn" disabled={sending} onClick={() => send({ type: 'sell', qty: Math.min(sell, t.bricks) })}>{sell > 0 ? `Vendre ${Math.min(sell, t.bricks)}` : 'Ne rien vendre'}</button>
+              {left.length > 0 && <InfoTip>Gardez {leftNeed} brique{leftNeed > 1 ? 's' : ''} pour vos contrats pas encore livrés.</InfoTip>}
             </div>
           </>
         )}

@@ -30,6 +30,11 @@ function play(s: GameState, rnd: () => number) {
       }
       r = undefined
     }
+    if (ph === 'finance') {
+      if (rnd() < 0.3) { r = applyAction(s, id, { type: 'loan', tranches: 1 }); if (r.ok) s = r.state }
+      if ((s.teams[id].debt ?? 0) >= 10 && s.teams[id].cash > 40) { r = applyAction(s, id, { type: 'loan', tranches: -1 }); if (r.ok) s = r.state }
+      r = undefined
+    }
     if (ph === 'livraison') {
       for (const c of s.teams[id].contracts) { r = applyAction(s, id, { type: 'deliver', uid: c.uid }); if (r.ok) s = r.state }
       r = applyAction(s, id, { type: 'sell', qty: Math.floor(s.teams[id].bricks / 2) })
@@ -179,5 +184,59 @@ describe('moteur', () => {
     const r = applyAction(s, 't0', { type: 'production', clay: 9 })
     if (!r.ok) throw new Error(r.msg)
     expect(r.state.teams.t0.plan.clay).toBe(teamView(r.state, 't0').capacity)
+  })
+
+  it('plafond dépassé : briques livrées mais payées 5 k€', () => {
+    let s = newGame(teams(3), seeded(41))
+    while (phaseOf(s).id !== 'livraison') s = nextPhase(s)
+    const t = s.teams.t0
+    t.contracts = [{ uid: 'c1', kind: 'bas', name: 'Client bas carbone', bricks: 3, price: 10.5, cap: 4, missing: 7, status: 'accepted' }]
+    t.bricks = 3; t.ratio = 5
+    const cash = t.cash
+    const r = applyAction(s, 't0', { type: 'deliver', uid: 'c1' })
+    if (!r.ok) throw new Error(r.msg)
+    expect(r.state.teams.t0.cash).toBe(cash + 15)
+  })
+
+  it('emprunte, paie 20 % d\'intérêts et compte la dette dans le score', () => {
+    let s = newGame(teams(3), seeded(43))
+    while (phaseOf(s).id !== 'finance') s = nextPhase(s)
+    const before = score(s, s.teams.t0).total
+    const r = applyAction(s, 't0', { type: 'loan', tranches: 2 })
+    if (!r.ok) throw new Error(r.msg); s = r.state
+    expect(s.teams.t0.debt).toBe(20)
+    expect(score(s, s.teams.t0).total).toBe(before)
+    while (!(phaseOf(s).id === 'finance' && s.round === 2)) s = nextPhase(s)
+    expect(s.teams.t0.history[0].flows!.emprunts).toBe(20)
+    expect(s.teams.t0.year!.flows.interets).toBe(-4)
+  })
+
+  it('emprunte d\'office une équipe à découvert', () => {
+    let s = newGame(teams(3), seeded(47))
+    while (phaseOf(s).id !== 'usines') s = nextPhase(s)
+    s.teams.t0.cash = 1
+    s = nextPhase(s)
+    expect(s.teams.t0.cash).toBeGreaterThanOrEqual(0)
+    expect(s.teams.t0.debt).toBe(10)
+  })
+
+  it('accepte de ne prendre aucun contrat', () => {
+    let s = newGame(teams(3), seeded(53))
+    while (phaseOf(s).id !== 'contrats') s = nextPhase(s)
+    const r = applyAction(s, 't0', { type: 'contract', choice: 'none' })
+    if (!r.ok) throw new Error(r.msg)
+    expect(r.state.teams.t0.contracts).toHaveLength(0)
+    expect(isReady(r.state, r.state.teams.t0)).toBe(true)
+  })
+
+  it('propose plus d\'argile chaque année', () => {
+    let s = newGame(teams(4), seeded(59))
+    const total: number[] = []
+    while (!s.finished) {
+      if (phaseOf(s).id === 'encheres' && !['tension', 'penurie', 'secheresse', 'nouveau'].includes(s.event)) total[s.round] = s.suppliers.reduce((a, x) => a + x.qty, 0)
+      s = nextPhase(s)
+    }
+    const vals = total.filter(v => v != null)
+    expect(vals[vals.length - 1]).toBeGreaterThan(vals[0])
   })
 })

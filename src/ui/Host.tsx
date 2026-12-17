@@ -5,7 +5,7 @@ import type { GameRow, TeamRow } from '../lib/supabase'
 import { hostSession } from '../lib/store'
 import { FACTORIES, PARAMS, DECOR } from '../game/data'
 import {
-  adjust, applyAction, isReady, newGame, nextPhase, phaseOf, publicView, teamView, yearOf,
+  EV, adjust, applyAction, isReady, runCost, newGame, nextPhase, phaseOf, publicView, teamView, yearOf,
 } from '../game/engine'
 import type { Action, GameState, PublicView } from '../game/engine'
 import {
@@ -210,7 +210,7 @@ export default function Host({ gameId }: { gameId: string }) {
               <div className="card stack">
                 <h3>En vigueur</h3>
                 {state.regulations.length ? state.regulations.map(r => <div key={r}><b>{regLabel(r).name}</b><br /><small>{regLabel(r).effect}</small></div>) : <small>Aucune réglementation pour l'instant.</small>}
-                {state.phase >= 1 && <EventCard id={state.event} />}
+                {state.phase >= 1 && <EventCard id={state.event} text={pv.eventText} />}
               </div>
             </aside>
           </div>
@@ -245,11 +245,13 @@ function PhaseDetail({ s, pv }: { s: GameState; pv: PublicView }) {
       return s.regDrawn ? <div className="drawn"><RegCard id={s.regDrawn} fresh /></div>
         : <p className="note">Pas de réglementation au tour 1. Annoncez qu'une réglementation tombera à chaque tour suivant et restera jusqu'à la fin.</p>
     case 'evenement':
-      return <div className="drawn"><EventCard id={s.event} /></div>
+      return <div className="drawn"><EventCard id={s.event} text={pv.eventText} /></div>
+    case 'finance':
+      return <p className="note">Intérêts payés (20 % de la dette). Les équipes empruntent ou remboursent par tranches de 10 k€ depuis leur écran. Les dettes restent confidentielles.</p>
     case 'contrats':
       return <p className="note">Chaque équipe voit ses contrats sur son écran : accepter, refuser, ou en piocher d'autres (gratuit, puis 1 k€, 2 k€…). Ils restent confidentiels.</p>
     case 'usines':
-      return <p className="note">Usine à gaz : {keur(FACTORIES.gaz.price)}, fonctionnement {keur(s.event === 'gaz' ? 2 * (FACTORIES.gaz.run + (s.regulations.includes('quotas') ? 2 : 0)) : FACTORIES.gaz.run + (s.regulations.includes('quotas') ? 2 : 0))}/an, {FACTORIES.gaz.co2} t/an. Usine électrique : {keur(FACTORIES.elec.price - (s.event === 'subvention' ? 10 : 0))}, fonctionnement {keur(FACTORIES.elec.run)}/an, {FACTORIES.elec.co2} t/an. Revente : moitié du prix.</p>
+      return <p className="note">Usine à gaz : {keur(FACTORIES.gaz.price)}, fonctionnement {keur(runCost(s, 'gaz'))}/an, {FACTORIES.gaz.co2} t/an. Usine électrique : {keur(FACTORIES.elec.price - (s.event === 'subvention' ? EV.subvention(s.round) : 0))}, fonctionnement {keur(runCost(s, 'elec'))}/an, {FACTORIES.elec.co2} t/an. Revente : moitié du prix.</p>
     case 'pioche':
       return <p className="note">Chaque équipe a reçu {s.event === 'salon' ? 'deux cartes (Salon professionnel)' : 'une carte'}. Elles se jouent à tout moment depuis les écrans des équipes. Une équipe ne subit qu'un coup bas par an.</p>
     case 'encheres':

@@ -30,19 +30,36 @@ export function Header({ children }: { children?: ReactNode }) {
 }
 
 export function PhaseTrack({ phase }: { phase: number }) {
+  // Groupes de phases (« Début de tour », « Appel d'offres »…) calculés depuis les données.
+  const groups: { name: string; n: number }[] = []
+  for (const p of PHASES) {
+    const g = groups[groups.length - 1]
+    if (g && g.name === p.temps) g.n++; else groups.push({ name: p.temps, n: 1 })
+  }
   return (
     <div>
-      <div className="track">
+      <div className="track" style={{ gridTemplateColumns: `repeat(${PHASES.length}, minmax(0, 1fr))` }}>
         {PHASES.map((p, i) => (
           <div key={p.id} className={`ph ${i < phase ? 'done' : ''} ${i === phase ? 'on' : ''}`} title={p.name}>
             <b>{p.n}</b><span>{p.name}</span>
           </div>
         ))}
       </div>
-      <div className="temps">
-        <span>Début de tour</span><span>Appel d'offres</span><span>Achats</span><span>Production</span><span>Livraison</span>
+      <div className="temps" style={{ gridTemplateColumns: groups.map(g => `${g.n}fr`).join(' ') }}>
+        {groups.map((g, i) => <span key={i}>{g.name}</span>)}
       </div>
     </div>
+  )
+}
+
+/** Petit « i » : l'info secondaire apparaît au survol, au focus ou au toucher. */
+export function InfoTip({ children, label = 'Plus d’infos' }: { children: ReactNode; label?: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <span className={`infotip ${open ? 'open' : ''}`} onMouseLeave={() => setOpen(false)}>
+      <button type="button" aria-label={label} aria-expanded={open} onClick={e => { e.stopPropagation(); setOpen(!open) }} onBlur={() => setOpen(false)}>i</button>
+      <span className="infotip-pop" role="tooltip">{children}</span>
+    </span>
   )
 }
 
@@ -73,10 +90,13 @@ export function ContractCard({ c, children, delivery }: { c: Contract; children?
         <b className="big-n">{c.bricks}</b><Brick size={22} title="briques" />
         <span className="muted">×</span><b>{keur(c.price)}</b>
       </div>
-      <p title={c.cap != null ? `Si votre ratio de l'année dépasse ${fmt(c.cap)} t par brique : contrat non payé et ${keur(PARAMS.capPenaltyPerBrick)} de pénalité par brique.` : undefined}>
-        {c.cap != null ? <span className="row" style={{ gap: 4 }}><Cloud size={18} /> plafond <b>{fmt(c.cap)} t</b> / brique</span> : <span className="muted">Sans plafond carbone</span>}
+      <p className="row" style={{ gap: 4 }}>
+        {c.cap != null ? <><Cloud size={18} /> plafond <b>{fmt(c.cap)} t</b> / brique</> : <span className="muted">Sans plafond carbone</span>}
+        <InfoTip>
+          Brique non livrée : −{keur(c.missing)} par brique.
+          {c.cap != null && <><br />Ratio de l'année au-dessus de {fmt(c.cap)} t : briques payées {keur(PARAMS.capOverPrice)} au lieu de {keur(c.price)}.</>}
+        </InfoTip>
       </p>
-      <p className="real" title="Pénalité par brique non livrée">Brique manquante : −{keur(c.missing)}</p>
       {delivery && <p className="real">{delivery.delivered}/{c.bricks} livrées · +{keur(delivery.income + delivery.bonus)}{delivery.penalty ? ` · −${keur(delivery.penalty)}` : ''}</p>}
       {children}
     </div>
@@ -115,13 +135,13 @@ export function RegCard({ id, fresh }: { id: string; fresh?: boolean }) {
   )
 }
 
-export function EventCard({ id }: { id: string }) {
+export function EventCard({ id, text }: { id: string; text?: string }) {
   const e = eventLabel(id)
   return (
     <div className="gcard evt">
       <span className="kind">Événement · {e.nature}</span>
       <h4>{e.name}</h4>
-      <p>{e.effect}</p>
+      <p>{text || e.effect}</p>
     </div>
   )
 }
@@ -307,7 +327,7 @@ export function Ranking({ pv }: { pv: PublicView }) {
               <span className="pos">{i + 1}</span>
               <span>
                 <span className="row" style={{ gap: 8 }}><span className="dot" style={{ background: t.color }} /><b>{t.name}</b></span>
-                <small>{keur(t.s.cash)} + usines {keur(t.s.factories)} − carbone {keur(t.s.carbon)} ({fmt(t.co2Total)} t × {pv.co2Price} €/t)</small>
+                <small>{keur(t.s.cash)} + usines {keur(t.s.factories)} − carbone {keur(t.s.carbon)} ({fmt(t.co2Total)} t × {pv.co2Price} €/t){t.s.debt ? ` − dette ${keur(t.s.debt)}` : ''}</small>
               </span>
               <b>{keur(t.s.total)}</b>
             </div>
