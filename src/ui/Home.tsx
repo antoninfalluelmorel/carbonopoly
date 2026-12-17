@@ -1,38 +1,99 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { fetchGameByCode, fetchTeams, gameChannel, rpc } from '../lib/supabase'
 import type { TeamRow } from '../lib/supabase'
 import { forget, hasSoloGame, loadSessions, saveSession } from '../lib/store'
 import type { Saved } from '../lib/store'
 import { Header } from './common'
+import { Brick, Clay, Cloud, Factory, Money } from './icons'
 
 const go = (hash: string) => { location.hash = hash }
 
+type Mode = 'equipe' | 'solo' | 'animer'
+type Role = 'creer' | 'rejoindre'
+const MODE_KEY = 'carbonopoly.accueil'
+const img = (f: string) => `${import.meta.env.BASE_URL}${f}`
+
 export default function Home({ code: initialCode }: { code?: string }) {
   const [sessions, setSessions] = useState<Saved[]>(loadSessions())
+  const [mode, setMode] = useState<Mode | null>(() => initialCode ? 'equipe' : (localStorage.getItem(MODE_KEY) as Mode | null))
+  const [role, setRole] = useState<Role>('creer')
+  const panel = useRef<HTMLDivElement>(null)
+  function pick(m: Mode) {
+    const next = mode === m ? null : m
+    setMode(next)
+    if (next) localStorage.setItem(MODE_KEY, next); else localStorage.removeItem(MODE_KEY)
+    if (next) setTimeout(() => panel.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 60)
+  }
   return (
     <>
       <Header />
       <section className="hero">
-        <img src={`${import.meta.env.BASE_URL}cover.jpg`} alt="Quatre joueurs autour d'une table de jeu, entre une ville industrielle enfumée à gauche et une vallée verte avec éoliennes à droite" />
+        <div className="hero-bg" style={{ backgroundImage: `url(${img('cover.jpg')})` }} aria-hidden />
+        <img src={img('cover.jpg')} alt="Carbonopoly : quatre joueurs autour d'une table de jeu, entre une ville industrielle enfumée à gauche et une vallée verte avec éoliennes à droite" />
       </section>
-      <p className="tagline">Achetez, produisez, vendez… et comptez chaque tonne de CO2.</p>
-      <main className="wrap">
+      <main className="wrap home">
+        <p className="tagline">Achetez, produisez, vendez… et comptez chaque tonne de CO2.</p>
         {sessions.length > 0 && <Resume sessions={sessions} onForget={s => { forget(s); setSessions(loadSessions()) }} />}
-        <div className="home-grid">
-          <JoinCard initialCode={initialCode} />
-          <TeammateCard initialCode={initialCode} />
-          <CreateCard />
-          <SoloCard />
+        <nav className="modes" aria-label="Choisir comment jouer">
+          <ModeTile on={mode === 'equipe'} onClick={() => pick('equipe')} art="mode-equipe.jpg" color="brick" title="Jouer en équipe" sub="Avec un animateur" />
+          <ModeTile on={mode === 'solo'} onClick={() => pick('solo')} art="mode-solo.jpg" color="moss" title="Jouer en solo" sub="Contre des robots" stamp={hasSoloGame() ? 'En cours' : undefined} />
+          <ModeTile on={mode === 'animer'} onClick={() => pick('animer')} art="mode-animer.jpg" color="soot" title="Animer" sub="Créer une session" />
+        </nav>
+        <div ref={panel} className="mode-panel-wrap">
+          {mode === 'equipe' && (
+            <div className="mode-panel" style={{ ['--c' as string]: 'var(--brick)' }}>
+              <div className="seg" role="tablist">
+                <button type="button" role="tab" aria-selected={role === 'creer'} className={role === 'creer' ? 'on' : ''} onClick={() => setRole('creer')}>
+                  <b>1</b><span>Créer ma briqueterie<small>Le 1er de l'équipe</small></span>
+                </button>
+                <button type="button" role="tab" aria-selected={role === 'rejoindre'} className={role === 'rejoindre' ? 'on' : ''} onClick={() => setRole('rejoindre')}>
+                  <b>2</b><span>Rejoindre mon équipe<small>Les suivants, avec le PIN</small></span>
+                </button>
+              </div>
+              {role === 'creer' ? <JoinCard initialCode={initialCode} /> : <TeammateCard initialCode={initialCode} />}
+            </div>
+          )}
+          {mode === 'solo' && <div className="mode-panel" style={{ ['--c' as string]: 'var(--moss)' }}><SoloCard /></div>}
+          {mode === 'animer' && <div className="mode-panel" style={{ ['--c' as string]: 'var(--soot)' }}><CreateCard /></div>}
         </div>
+        <p className="loop-title">Le principe</p>
+        <Loop />
       </main>
     </>
   )
 }
 
+function ModeTile({ on, onClick, art, color, title, sub, stamp }: { on: boolean; onClick: () => void; art: string; color: string; title: string; sub: string; stamp?: string }) {
+  return (
+    <button type="button" className={`mode ${on ? 'on' : ''}`} style={{ ['--c' as string]: `var(--${color})`, ['--cd' as string]: `var(--${color}-d, #2b2a2f)` }} onClick={onClick} aria-expanded={on}>
+      <span className="mode-art" style={{ backgroundImage: `url(${img(art)})` }} />
+      <span className="mode-txt"><b>{title}</b><small>{sub}</small></span>
+      {stamp && <span className="stamp ok">{stamp}</span>}
+    </button>
+  )
+}
+
+/** La boucle du jeu en pictos : argile → usine → briques → bilan € et CO2. */
+function Loop() {
+  const steps: [React.ReactNode, string][] = [
+    [<Clay size={34} />, 'Acheter l\'argile'],
+    [<Factory size={34} />, 'Produire'],
+    [<Brick size={34} />, 'Livrer les contrats'],
+    [<span className="duo"><Money size={30} /><Cloud size={30} /></span>, 'Gagner sans polluer'],
+  ]
+  return (
+    <ol className="loop" aria-label="Le principe du jeu">
+      {steps.map(([ico, label], i) => (
+        <li key={i}>{ico}<span>{label}</span></li>
+      ))}
+    </ol>
+  )
+}
+
 function Resume({ sessions, onForget }: { sessions: Saved[]; onForget: (s: Saved) => void }) {
   return (
-    <div className="card" style={{ marginBottom: 20 }}>
+    <div className="card resume">
       <h3>Reprendre une partie</h3>
       <div className="stack">
         {sessions.slice(0, 5).map(s => (
@@ -66,10 +127,8 @@ function JoinCard({ initialCode }: { initialCode?: string }) {
     } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
   return (
-    <form className="card" onSubmit={submit}>
-      <div className="badge-icon" style={{ background: 'var(--brick)' }}>1</div>
-      <h2>Créer ma briqueterie</h2>
-      <p className="muted">Un seul membre de l'équipe crée la briqueterie avec le code donné par l'animateur. Les autres la rejoignent ensuite avec le code PIN.</p>
+    <form className="form" onSubmit={submit}>
+      <p className="hint">Un seul membre par équipe crée la briqueterie. Les autres la rejoignent ensuite avec le code PIN.</p>
       <label><span>Code de la session</span><input value={code} onChange={e => setCode(e.target.value.toUpperCase())} placeholder="Ex. K7M2QX" maxLength={6} required autoCapitalize="characters" /></label>
       <label><span>Nom de votre briqueterie familiale</span><input value={name} onChange={e => setName(e.target.value)} placeholder="Ex. Briqueterie Morel & Fils" maxLength={40} required /></label>
       <label><span>Votre prénom</span><input value={player} onChange={e => setPlayer(e.target.value)} maxLength={30} placeholder="Facultatif" /></label>
@@ -112,10 +171,8 @@ function TeammateCard({ initialCode }: { initialCode?: string }) {
     } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
   return (
-    <form className="card" onSubmit={submit}>
-      <div className="badge-icon" style={{ background: 'var(--moss)' }}>2</div>
-      <h2>Rejoindre mon équipe</h2>
-      <p className="muted">Votre briqueterie existe déjà ? Choisissez-la et entrez le code PIN affiché sur l'écran d'un coéquipier.</p>
+    <form className="form" onSubmit={submit}>
+      <p className="hint">Le code PIN s'affiche sur l'écran du coéquipier qui a créé la briqueterie.</p>
       <label><span>Code de la session</span><input value={code} onChange={e => setCode(e.target.value.toUpperCase())} placeholder="Ex. K7M2QX" maxLength={6} required /></label>
       <label><span>Votre briqueterie</span>
         <select value={team} onChange={e => setTeam(e.target.value)} required disabled={!teams?.length}>
@@ -128,7 +185,7 @@ function TeammateCard({ initialCode }: { initialCode?: string }) {
         <label><span>Votre prénom</span><input value={player} onChange={e => setPlayer(e.target.value)} maxLength={30} /></label>
       </div>
       {err && <div className="error">{err}</div>}
-      <button className="btn" disabled={busy || !team}>Rejoindre</button>
+      <button className="btn brick" disabled={busy || !team}>Rejoindre</button>
     </form>
   )
 }
@@ -146,13 +203,11 @@ function CreateCard() {
     } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
   return (
-    <form className="card" onSubmit={submit} style={{ background: '#f3f1ee' }}>
-      <div className="badge-icon" style={{ background: 'var(--soot)' }}>A</div>
-      <h2>Animer une session</h2>
-      <p className="muted">Créez la session, affichez le code aux équipes, puis pilotez les 9 phases de chaque année depuis votre écran.</p>
+    <form className="form" onSubmit={submit}>
+      <p className="hint">Créez la session, projetez le code aux équipes, puis pilotez chaque année depuis votre écran.</p>
       <label><span>Nom de la session</span><input value={name} onChange={e => setName(e.target.value)} placeholder="Ex. Formation acheteurs – 15 janvier" maxLength={80} required /></label>
       {err && <div className="error">{err}</div>}
-      <button className="btn ghost" disabled={busy}>Créer la session</button>
+      <button className="btn dark" disabled={busy}>Créer la session</button>
     </form>
   )
 }
@@ -160,11 +215,15 @@ function CreateCard() {
 function SoloCard() {
   const resume = hasSoloGame()
   return (
-    <div className="card">
-      <div className="badge-icon" style={{ background: 'var(--soot)' }}>🤖</div>
-      <h2>Jouer en solo</h2>
-      <p className="muted">Pas de session ni d'animateur : votre briqueterie contre 1 à 5 robots (facile, moyen ou expert), sur 3 à 10 ans. Idéal pour découvrir le jeu ou s'entraîner.</p>
-      <a className="btn" href="#/solo">{resume ? 'Reprendre ma partie solo' : 'Jouer contre des robots'}</a>
+    <div className="form">
+      <div className="facts">
+        <span><b>1 à 5</b> robots</span>
+        <span><b>3</b> niveaux</span>
+        <span><b>3 à 10</b> ans</span>
+        <span><b>0</b> animateur</span>
+      </div>
+      <p className="hint">Idéal pour découvrir le jeu ou s'entraîner avant une session.</p>
+      <a className="btn big" href="#/solo">{resume ? 'Reprendre ma partie solo' : 'Lancer une partie'}</a>
     </div>
   )
 }
