@@ -7,6 +7,7 @@ import { clayCount, phaseOf } from '../game/engine'
 import type { GameState } from '../game/engine'
 import { ContractCard, Factories, Header, PiocheCard, fmt, keur, tonnes } from './common'
 import { Adjust, AuctionTable } from './Host'
+import { botLevelName } from '../game/bots'
 
 // Onglet confidentiel de l'animateur : à garder sur son écran, jamais projeté.
 // Il lit l'état sans rien traiter : c'est l'onglet principal qui applique les règles.
@@ -80,7 +81,7 @@ export default function Backstage({ gameId }: { gameId: string }) {
                 const t = state.teams[id]
                 return (
                   <div key={id} className="card stack" style={{ borderTop: `6px solid ${t.color}` }}>
-                    <div className="row between"><h3 style={{ margin: 0 }}>{t.name}</h3><span className="pill">PIN {pins[id] ?? '····'}</span></div>
+                    <div className="row between"><h3 style={{ margin: 0 }}>{t.name}</h3><span className="pill">{t.bot ? `🤖 Robot ${botLevelName(t.bot).toLowerCase()}` : `PIN ${pins[id] ?? '····'}`}</span></div>
                     <Factories gaz={t.factories.filter(f => f.type === 'gaz').length} elec={t.factories.filter(f => f.type === 'elec').length} />
                     <dl className="kv">
                       <dt>Trésorerie</dt><dd><b>{keur(t.cash)}</b></dd>

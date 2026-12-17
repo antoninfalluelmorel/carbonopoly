@@ -38,8 +38,12 @@ export type Co2Key = typeof CO2_KEYS[number]
 export type Co2By = Record<Co2Key, number>
 export const emptyFlows = (): Flows => ({ ventes: 0, marche: 0, argile: 0, usines: 0, fonctionnement: 0, cartes: 0, penalites: 0, emprunts: 0, interets: 0, autres: 0 })
 export const emptyCo2 = (): Co2By => ({ usines: 0, argile: 0, cartes: 0, autres: 0 })
+/** Niveau d'une équipe robot (jouée par le navigateur de l'animateur). */
+export type BotLevel = 'facile' | 'moyen' | 'expert'
 export interface TeamState {
   id: string; name: string; color: string; seat: number; players: string[]
+  bot?: BotLevel
+  botPhase?: string // « année:phase » où le robot a déjà joué
   cash: number; factories: Factory[]; clay: ClayLot[]; bricks: number
   co2Round: number; co2Total: number; co2Extra: number
   contracts: Contract[]; hand: Card[]
@@ -227,7 +231,7 @@ export function minPriceFor(sup: SupplierOffer, t: TeamState) {
 
 // ---------- création ----------
 
-export interface TeamSeed { id: string; name: string; color: string; seat: number; players: string[] }
+export interface TeamSeed { id: string; name: string; color: string; seat: number; players: string[]; bot?: BotLevel }
 
 export function newGame(teams: TeamSeed[], rnd: () => number = Math.random): GameState {
   const sorted = [...teams].sort((a, b) => a.seat - b.seat)
@@ -250,6 +254,7 @@ export function newGame(teams: TeamSeed[], rnd: () => number = Math.random): Gam
   for (const t of sorted) {
     s.teams[t.id] = {
       id: t.id, name: t.name, color: t.color, seat: t.seat, players: t.players,
+      ...(t.bot ? { bot: t.bot } : {}),
       cash: PARAMS.startCash, factories: [{ id: uid(s, 'f'), type: 'gaz' }], clay: [], bricks: 0,
       co2Round: 0, co2Total: 0, co2Extra: 0, contracts: [], hand: [],
       flags: { acv: false, rd: false, fidele: false, ecosource: false, panne: false, denonce: false, coupRecu: false, extraDraw: false, boughtNoData: false, elecDiscount: 0, audit: false, nego: false, donnee: false },
@@ -862,7 +867,7 @@ export function publicView(s: GameState) {
     teams: s.teamIds.map(id => {
       const t = s.teams[id]
       return {
-        id, name: t.name, color: t.color, seat: t.seat,
+        id, name: t.name, color: t.color, seat: t.seat, bot: t.bot ?? null,
         gaz: t.factories.filter(f => f.type === 'gaz').length,
         elec: t.factories.filter(f => f.type === 'elec').length,
         co2Total: t.co2Total, co2Round: round2(t.co2Round + t.co2Extra),

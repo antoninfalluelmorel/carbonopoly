@@ -19,3 +19,14 @@ export function forget(s: Saved) {
 }
 export const hostSession = (gameId: string) => loadSessions().find((s): s is HostSession => s.kind === 'host' && s.gameId === gameId)
 export const teamSession = (teamId: string) => loadSessions().find((s): s is TeamSession => s.kind === 'team' && s.teamId === teamId)
+
+// Robots ajoutés dans le salon (avant le lancement, ils ne vivent que dans ce navigateur ;
+// une fois la partie lancée, ils font partie de l'état de la partie).
+export interface LobbyBot { id: string; name: string; level: 'facile' | 'moyen' | 'expert' }
+const botsKey = (gameId: string) => `carbonopoly.bots.${gameId}`
+export function loadBots(gameId: string): LobbyBot[] {
+  try { return JSON.parse(localStorage.getItem(botsKey(gameId)) ?? '[]') } catch { return [] }
+}
+export function saveBots(gameId: string, bots: LobbyBot[]) {
+  try { localStorage.setItem(botsKey(gameId), JSON.stringify(bots)) } catch { /* stockage indisponible */ }
+}

@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import { fetchGame, fetchTeams, gameChannel, rpc } from '../lib/supabase'
 import type { GameRow, TeamRow } from '../lib/supabase'
-import { hostSession } from '../lib/store'
+import { hostSession, loadBots, saveBots } from '../lib/store'
+import type { LobbyBot } from '../lib/store'
 import { FACTORIES, PARAMS, DECOR } from '../game/data'
 import {
   EV, adjust, applyAction, isReady, runCost, newGame, nextPhase, phaseOf, publicView, teamView, yearOf,
 } from '../game/engine'
-import type { Action, GameState, PublicView } from '../game/engine'
+import type { Action, BotLevel, GameState, PublicView } from '../game/engine'
+import { BOT_LEVELS, BOT_NAMES, botLevelName, botPending, playBot, playBots } from '../game/bots'
 import {
   Co2Track, EndCharts, EventCard, Factories, Header, Modal, PhaseSplash, PhaseTrack, Ranking, RegCard, ShareChart, Timer, fmt, keur, tonnes,
 } from './common'
@@ -15,6 +17,10 @@ import { PHASES, regLabel } from './labels'
 import { Clay, Cloud } from './icons'
 
 interface Pending { id: number; team_id: string; payload: Action; from_host?: boolean }
+
+/** Nombre maximal de briqueteries (équipes et robots) dans une partie. */
+const MAX_TEAMS = 6
+const TEAM_COLORS = ['#c8553d', '#2f8f6b', '#3a6ea5', '#c99a1a', '#8a5a9e', '#5b6b73']
 
 export default function Host({ gameId }: { gameId: string }) {
   const sess = useMemo(() => hostSession(gameId), [gameId])
@@ -29,6 +35,8 @@ export default function Host({ gameId }: { gameId: string }) {
   const [busy, setBusy] = useState(false)
   const [confirm, setConfirm] = useState<string[] | null>(null)
   const [showDecor, setShowDecor] = useState(false)
+  const [bots, setBotsRaw] = useState<LobbyBot[]>(() => loadBots(gameId))
+  const setBots = (b: LobbyBot[]) => { saveBots(gameId, b); setBotsRaw(b) }
   const queue = useRef<Promise<void>>(Promise.resolve())
   const undo = useRef<GameState[]>([])
   const chan = useRef<ReturnType<typeof gameChannel> | null>(null)
@@ -40,7 +48,8 @@ export default function Host({ gameId }: { gameId: string }) {
   }, [])
 
   const persist = useCallback(async (s: GameState, processed: { id: number; result: string }[] = []) => {
-    const views = Object.fromEntries(s.teamIds.map(id => [id, teamView(s, id)]))
+    // Les robots n'ont pas d'écran : pas de vue privée à enregistrer pour eux.
+    const views = Object.fromEntries(s.teamIds.filter(id => !s.teams[id].bot).map(id => [id, teamView(s, id)]))
     await rpc('host_save', {
       p_game: gameId, p_token: token, p_status: s.finished ? 'finished' : 'playing',
       p_state: s, p_public: publicView(s), p_views: views, p_processed: processed,
@@ -93,14 +102,33 @@ export default function Host({ gameId }: { gameId: string }) {
     return () => { clearInterval(t); chan.current?.close() }
   }, [gameId, sess, sync])
 
+  // Les robots jouent quelques secondes après le début de chaque phase, chacun à son rythme.
+  const phaseKey = state ? `${state.round}:${state.phase}:${state.finished}` : ''
+  useEffect(() => {
+    const s = cur.current
+    if (!s) return
+    const timers = s.teamIds.filter(id => botPending(s, id)).map(id => setTimeout(() => run(async () => {
+      const now = cur.current
+      if (!now || !botPending(now, id)) return
+      await persist(playBot(now, id))
+    }), 2500 + Math.random() * 6000))
+    return () => timers.forEach(clearTimeout)
+  }, [phaseKey, run, persist])
+
   if (!sess) return <NoAccess />
 
   const start = () => run(async () => {
     setBusy(true)
     try {
       const t = await fetchTeams(gameId)
-      if (t.length < 2) throw new Error('Il faut au moins 2 équipes pour lancer la partie.')
-      const s = newGame(t.map(x => ({ id: x.id, name: x.name, color: x.color, seat: x.seat, players: x.players })))
+      if (t.length + bots.length < 2) throw new Error('Il faut au moins 2 briqueteries pour lancer la partie.')
+      if (t.length + bots.length > MAX_TEAMS) throw new Error(`${MAX_TEAMS} briqueteries au plus : retirez un robot.`)
+      const free = TEAM_COLORS.filter(c => !t.some(x => x.color === c))
+      const seat0 = Math.max(3, ...t.map(x => x.seat)) + 1
+      const s = newGame([
+        ...t.map(x => ({ id: x.id, name: x.name, color: x.color, seat: x.seat, players: x.players })),
+        ...bots.map((b, i) => ({ id: b.id, name: b.name, color: free[i % free.length], seat: seat0 + i, players: [], bot: b.level })),
+      ])
       await persist(s)
       setGame(await fetchGame(gameId))
     } finally { setBusy(false) }
@@ -115,7 +143,8 @@ export default function Host({ gameId }: { gameId: string }) {
       try {
         undo.current.push(s)
         if (undo.current.length > 20) undo.current.shift()
-        await persist(nextPhase(s))
+        // Un robot qui n'a pas encore joué décide maintenant, avant la fin de la phase.
+        await persist(nextPhase(playBots(s)))
       } finally { setBusy(false); setConfirm(null) }
     })
   }
@@ -125,7 +154,7 @@ export default function Host({ gameId }: { gameId: string }) {
     const s = cur.current
     if (!s) return
     const ph = phaseOf(s)
-    const late = ph.decision ? s.teamIds.filter(id => !isReady(s, s.teams[id])).map(id => s.teams[id].name) : []
+    const late = ph.decision ? s.teamIds.filter(id => !s.teams[id].bot && !isReady(s, s.teams[id])).map(id => s.teams[id].name) : []
     if (late.length) setConfirm(late); else advance()
   }
 
@@ -136,7 +165,7 @@ export default function Host({ gameId }: { gameId: string }) {
 
   if (!game) return <><Header /><main className="wrap" style={{ paddingTop: 24 }}>{err ? <div className="error">{err}</div> : <p>Chargement…</p>}</main></>
 
-  if (!state) return <Lobby game={game} teams={teams} err={err} busy={busy} onStart={start} onRemove={id => run(async () => { await rpc('host_remove_team', { p_game: gameId, p_token: token, p_team: id }); setTeams(await fetchTeams(gameId)) })} onDecor={() => setShowDecor(true)} showDecor={showDecor} closeDecor={() => setShowDecor(false)} />
+  if (!state) return <Lobby game={game} teams={teams} bots={bots} setBots={setBots} err={err} busy={busy} onStart={start} onRemove={id => run(async () => { await rpc('host_remove_team', { p_game: gameId, p_token: token, p_team: id }); setTeams(await fetchTeams(gameId)) })} onDecor={() => setShowDecor(true)} showDecor={showDecor} closeDecor={() => setShowDecor(false)} />
 
   const pv = publicView(state)
   const ph = phaseOf(state)
@@ -190,8 +219,9 @@ export default function Host({ gameId }: { gameId: string }) {
                   <div className="tcard" key={t.id} style={{ ['--c' as string]: t.color }}>
                     <div className="row between">
                       <h4>{t.name}</h4>
-                      {ph.decision && <span className={`status ${t.ready ? 'ok' : 'wait'}`}>{t.ready ? 'Décision envoyée' : 'En attente de décision'}</span>}
+                      {ph.decision && <span className={`status ${t.ready ? 'ok' : 'wait'}`}>{t.ready ? 'Décision envoyée' : t.bot ? 'Réfléchit…' : 'En attente de décision'}</span>}
                     </div>
+                    {t.bot && <small className="muted">Robot · niveau {botLevelName(t.bot)}</small>}
                     <Factories gaz={t.gaz} elec={t.elec} />
                     <dl className="kv">
                       <dt>CO2 de l'année</dt><dd>{tonnes(t.co2Round)}</dd>
@@ -313,12 +343,19 @@ export function AuctionTable({ s }: { s: GameState }) {
   )
 }
 
-function Lobby({ game, teams, err, busy, onStart, onRemove, onDecor, showDecor, closeDecor }: {
-  game: GameRow; teams: TeamRow[]; err: string; busy: boolean
+function Lobby({ game, teams, bots, setBots, err, busy, onStart, onRemove, onDecor, showDecor, closeDecor }: {
+  game: GameRow; teams: TeamRow[]; bots: LobbyBot[]; setBots: (b: LobbyBot[]) => void; err: string; busy: boolean
   onStart: () => void; onRemove: (id: string) => void; onDecor: () => void; showDecor: boolean; closeDecor: () => void
 }) {
   const [qr, setQr] = useState('')
   const link = `${location.origin}${location.pathname}#/rejoindre/${game.code}`
+  const [level, setLevel] = useState<BotLevel>('moyen')
+  const total = teams.length + bots.length
+  const addBot = () => {
+    const used = new Set([...teams.map(t => t.name), ...bots.map(b => b.name)])
+    const base = BOT_NAMES.find(n => !used.has(`🤖 ${n}`)) ?? `Robot ${bots.length + 1}`
+    setBots([...bots, { id: `bot-${Date.now().toString(36)}-${bots.length}`, name: `🤖 ${base}`, level }])
+  }
   useEffect(() => { QRCode.toDataURL(link, { margin: 1, width: 360, color: { dark: '#3a3940' } }).then(setQr) }, [link])
   return (
     <>
@@ -333,8 +370,8 @@ function Lobby({ game, teams, err, busy, onStart, onRemove, onDecor, showDecor, 
               {qr && <img className="qr" src={qr} alt={`QR code pour rejoindre la session ${game.code}`} />}
             </div>
             <small>Lien direct : <a href={link}>{link}</a></small>
-            <h3>Briqueteries inscrites ({teams.length}/4)</h3>
-            {teams.length === 0 && <p className="muted">En attente des équipes…</p>}
+            <h3>Briqueteries inscrites ({total}/{bots.length ? MAX_TEAMS : 4})</h3>
+            {total === 0 && <p className="muted">En attente des équipes…</p>}
             <div className="teams-board">
               {teams.map(t => (
                 <div key={t.id} className="tcard" style={{ ['--c' as string]: t.color }}>
@@ -343,13 +380,31 @@ function Lobby({ game, teams, err, busy, onStart, onRemove, onDecor, showDecor, 
                   <button className="btn small ghost" onClick={() => onRemove(t.id)}>Retirer</button>
                 </div>
               ))}
+              {bots.map(b => (
+                <div key={b.id} className="tcard">
+                  <h4>{b.name}</h4>
+                  <small>Robot · niveau {botLevelName(b.level)}</small>
+                  <button className="btn small ghost" onClick={() => setBots(bots.filter(x => x.id !== b.id))}>Retirer</button>
+                </div>
+              ))}
+            </div>
+            <div className="card stack" style={{ background: 'var(--cream)' }}>
+              <h3 style={{ margin: 0 }}>🤖 Ajouter des robots</h3>
+              <p className="muted" style={{ margin: 0 }}>Pas assez de joueurs, ou envie de corser la partie ? Des briqueteries robots jouent avec les mêmes règles, depuis cet onglet.</p>
+              <div className="row" role="radiogroup" aria-label="Niveau du robot">
+                {BOT_LEVELS.map(l => (
+                  <button key={l.id} type="button" role="radio" aria-checked={level === l.id} className={`btn small ${level === l.id ? '' : 'ghost'}`} title={l.desc} onClick={() => setLevel(l.id)}>{l.name}</button>
+                ))}
+              </div>
+              <small>{BOT_LEVELS.find(l => l.id === level)!.desc}</small>
+              <div className="row"><button className="btn" type="button" onClick={addBot} disabled={total >= MAX_TEAMS}>Ajouter un robot {botLevelName(level).toLowerCase()}</button></div>
             </div>
             {err && <div className="error">{err}</div>}
             <div className="row">
-              <button className="btn brick big" disabled={teams.length < 2 || busy} onClick={onStart}>Lancer la partie</button>
+              <button className="btn brick big" disabled={total < 2 || total > MAX_TEAMS || busy} onClick={onStart}>Lancer la partie</button>
               <button className="btn ghost" onClick={onDecor}>Raconter le décor</button>
             </div>
-            <small>La partie se joue à 3 ou 4 équipes (2 pour un essai). Une fois lancée, plus personne ne peut créer de briqueterie ; les coéquipiers rejoignent la leur avec son code PIN.</small>
+            <small>La partie se joue à 3 ou 4 briqueteries, robots compris (2 pour un essai). Une fois lancée, plus personne ne peut créer de briqueterie ; les coéquipiers rejoignent la leur avec son code PIN.</small>
           </section>
           <aside className="card stack">
             <h3>Avant de lancer</h3>
@@ -370,7 +425,9 @@ function Lobby({ game, teams, err, busy, onStart, onRemove, onDecor, showDecor, 
 }
 
 export function Adjust({ s, onClose, onSave }: { s: GameState; onClose: () => void; onSave: (t: string, cash: number, co2: number, note: string) => void }) {
-  const [team, setTeam] = useState(s.teamIds[0])
+  // Les robots ne sont pas dans la base : on ne peut corriger que les équipes humaines.
+  const humans = s.teamIds.filter(id => !s.teams[id].bot)
+  const [team, setTeam] = useState(humans[0])
   const [cash, setCash] = useState('0')
   const [co2, setCo2] = useState('0')
   const [note, setNote] = useState('')
@@ -379,7 +436,7 @@ export function Adjust({ s, onClose, onSave }: { s: GameState; onClose: () => vo
       <form className="stack" onSubmit={e => { e.preventDefault(); onSave(team, Number(cash.replace(',', '.')) || 0, Number(co2.replace(',', '.')) || 0, note) }}>
         <h3>Corriger un compte</h3>
         <p className="muted" style={{ margin: 0 }}>Pour une carte jouée sur table, une erreur de saisie ou une règle maison. La correction apparaît dans le journal.</p>
-        <label><span>Briqueterie</span><select value={team} onChange={e => setTeam(e.target.value)}>{s.teamIds.map(id => <option key={id} value={id}>{s.teams[id].name}</option>)}</select></label>
+        <label><span>Briqueterie</span><select value={team} onChange={e => setTeam(e.target.value)}>{humans.map(id => <option key={id} value={id}>{s.teams[id].name}</option>)}</select></label>
         <div className="grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
           <label><span>Trésorerie (k€, ±)</span><input value={cash} onChange={e => setCash(e.target.value)} inputMode="decimal" /></label>
           <label><span>CO2 de l'année (t, ±)</span><input value={co2} onChange={e => setCo2(e.target.value)} inputMode="decimal" /></label>
