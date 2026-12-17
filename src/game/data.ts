@@ -14,13 +14,14 @@ export const PARAMS = {
   // Contrats : le 1er est gratuit, puis 1 k€, 2 k€, 3 k€… (retours du 17/12)
   contractDrawStep: 1,
   maxContractDraws: 5,
-  marketPrice: 5, // revente directe moins intéressante (retours du 17/12)
-  marketPriceHigh: 7, // événement « Demande en hausse »
+  marketPrice: 4, // revente directe : 4 k€ la brique (équilibrage du 17/12)
+  marketPriceLow: 3, // événement « Baisse de la demande »
   missingPenalty: 7,
   capOverPrice: 5, // plafond carbone dépassé : les briques sont payées 5 k€ au lieu du prix du contrat
   loanStep: 10, // emprunts par tranche de 10 k€
-  loanRate: 0.2, // 20 % d'intérêts par an, payés au début de la phase Finance
+  loanRate: 0.1, // 10 % d'intérêts par an, payés au début de la phase Finance
   supplyGrowth: 0.1, // +10 % d'argile proposée chaque année (hors événements)
+  clayHike: 1, // carte « Flambée des cours de l'argile » : +1 k€ sur tous les prix minimums
 }
 
 export type FactoryType = 'gaz' | 'elec'
@@ -44,31 +45,32 @@ export interface SupplierDef {
 }
 
 export const SUPPLIERS: SupplierDef[] = [
-  { id: 'terra', name: 'Terra Import', origin: 'Import lointain', qty: 9, t: 4, realT: 3, min: 2, data: false },
-  { id: 'centre', name: 'Argiles du Centre', origin: 'Industriel national', qty: 8, minTeams: 3, t: 2.5, min: 2.75, data: true },
-  { id: 'carriere', name: 'Carrière locale', origin: 'Exploitant régional', qty: 6, t: 1.5, min: 3.75, data: true },
-  { id: 'reterre', name: 'ReTerre', origin: 'Terre de réemploi', qty: 5, t: 0.5, min: 4, data: true },
+  { id: 'terra', name: 'Terra Import', origin: 'Import lointain', qty: 7, t: 4, realT: 3, min: 2, data: false },
+  { id: 'centre', name: 'Argiles du Centre', origin: 'Industriel national', qty: 7, minTeams: 3, t: 2.5, min: 2.5, data: true },
+  { id: 'carriere', name: 'Carrière locale', origin: 'Exploitant régional', qty: 6, t: 1.5, min: 3.25, data: true },
+  { id: 'reterre', name: 'ReTerre', origin: 'Terre de réemploi', qty: 5, t: 0.5, min: 3.5, data: true },
 ]
 
 export const BONUS_SUPPLIER: SupplierDef = {
-  id: 'verte', name: 'Argile Verte', origin: 'Nouveau fournisseur', qty: 3, t: 1, min: 3, data: true,
+  id: 'verte', name: 'Argile Verte', origin: 'Nouveau fournisseur', qty: 3, t: 1, min: 2.75, data: true,
 }
 
 export type ClientKind = 'standard' | 'bas' | 'engage' | 'grand' | 'grandbas'
 
 export const CLIENTS: Record<ClientKind, { name: string; price: number; cap: number | null; missing: number }> = {
   standard: { name: 'Client standard', price: 9, cap: null, missing: 7 },
-  bas: { name: 'Client bas carbone', price: 10.5, cap: 4, missing: 7 },
-  engage: { name: 'Client engagé', price: 14, cap: 2.5, missing: 7 },
+  bas: { name: 'Client bas carbone', price: 11.5, cap: 4, missing: 7 },
+  engage: { name: 'Client engagé', price: 15, cap: 2.5, missing: 7 },
   grand: { name: 'Grand compte', price: 8, cap: null, missing: 14 },
-  grandbas: { name: 'Grand compte bas carbone', price: 9.5, cap: 4, missing: 14 },
+  grandbas: { name: 'Grand compte bas carbone', price: 10.5, cap: 4, missing: 14 },
 }
 
 // Six paquets, un par année. `star` = retiré à 3 équipes.
 export const CONTRACT_DECKS: { kind: ClientKind; bricks: number; star?: boolean }[][] = [
-  [{ kind: 'standard', bricks: 2 }, { kind: 'standard', bricks: 2 }, { kind: 'standard', bricks: 3 }, { kind: 'standard', bricks: 3, star: true }],
-  [{ kind: 'standard', bricks: 3 }, { kind: 'standard', bricks: 3, star: true }, { kind: 'standard', bricks: 4 }, { kind: 'bas', bricks: 3 }],
-  [{ kind: 'standard', bricks: 4, star: true }, { kind: 'standard', bricks: 5 }, { kind: 'bas', bricks: 4 }, { kind: 'bas', bricks: 4 }],
+  // Quelques petits contrats à plafond dès le début (au hasard dans le paquet) : investir tôt peut payer.
+  [{ kind: 'standard', bricks: 2 }, { kind: 'standard', bricks: 2 }, { kind: 'standard', bricks: 3 }, { kind: 'bas', bricks: 2, star: true }],
+  [{ kind: 'standard', bricks: 3 }, { kind: 'standard', bricks: 3, star: true }, { kind: 'bas', bricks: 3 }, { kind: 'bas', bricks: 3 }],
+  [{ kind: 'standard', bricks: 4, star: true }, { kind: 'bas', bricks: 4 }, { kind: 'bas', bricks: 4 }, { kind: 'engage', bricks: 3 }],
   [{ kind: 'standard', bricks: 5, star: true }, { kind: 'bas', bricks: 5 }, { kind: 'bas', bricks: 5 }, { kind: 'engage', bricks: 4 }],
   [{ kind: 'grand', bricks: 8 }, { kind: 'bas', bricks: 6 }, { kind: 'bas', bricks: 6, star: true }, { kind: 'engage', bricks: 5 }],
   [{ kind: 'grandbas', bricks: 8 }, { kind: 'bas', bricks: 6, star: true }, { kind: 'engage', bricks: 6 }, { kind: 'engage', bricks: 6 }],
@@ -105,6 +107,7 @@ export const PIOCHE: CardDef[] = [
   { id: 'fidele', icon: '💚', name: 'Client fidèle', count: 2, kind: 'outil', axis: 'Vente', until: 'livraison', effect: 'Cette année, +1 k€ par brique livrée sur un contrat à plafond carbone respecté.', reality: 'Clients qui valorisent la performance carbone' },
   { id: 'aide', icon: '🏛️', name: 'Aide à la décarbonation', count: 2, kind: 'outil', axis: 'Production', effect: "Votre prochaine usine électrique coûte 15 k€ de moins (cumulable avec une subvention).", reality: "Aides publiques à la décarbonation de l'industrie" },
   { id: 'veille', icon: '🔭', name: 'Veille réglementaire', count: 2, kind: 'outil', axis: 'Réglementation', effect: 'Regardez en secret la prochaine réglementation.', reality: 'Anticiper coûte moins cher que subir' },
+  { id: 'flambee', icon: '📈', name: "Flambée des cours de l'argile", count: 2, kind: 'coup', axis: 'Coup bas', until: 'usines', effect: "Aux enchères de cette année, le prix minimum de tous les fournisseurs monte de 1 k€, pour toutes les équipes.", reality: "Les cours des matières premières peuvent s'envoler" },
   { id: 'denonciation', icon: '📢', name: 'Dénonciation de greenwashing', count: 2, kind: 'coup', axis: 'Coup bas', effect: 'La cible paie 3 k€. Si elle a joué « Client fidèle » cette année, elle perd ce bonus.', reality: "Directive européenne contre l'écoblanchiment (2024)", needsTarget: true },
   { id: 'enjolivee', icon: '🎭', name: 'Donnée enjolivée', count: 2, kind: 'coup', axis: 'Coup bas', effect: 'La cible ajoute 5 t à ses émissions.', reality: 'Une donnée fournisseur se vérifie', needsTarget: true },
   { id: 'panne', icon: '🔧', name: "Panne d'usine", count: 2, kind: 'coup', axis: 'Coup bas', until: 'production', effect: "Cette année, une usine de la cible ne transforme que 2 argiles.", reality: 'Un outil vieillissant coûte en disponibilité', needsTarget: true },
@@ -134,10 +137,11 @@ export const EVENTS: EventDef[] = [
   { id: 'penurie', name: "Pénurie d'argile", nature: 'Malus', effect: 'Chaque fournisseur offre 1 argile de moins.' },
   { id: 'canicule', name: 'Canicule', nature: 'Malus, climatique', effect: 'Chaque usine transforme 3 argiles au plus ce tour.' },
   { id: 'secheresse', name: 'Sécheresse', nature: 'Malus, climatique', effect: "La carrière locale n'offre que 2 argiles." },
-  { id: 'nouveau', name: 'Nouveau fournisseur', nature: 'Bonus', effect: "Argile Verte s'installe : 3 argiles à 1 t, prix minimum 3 k€." },
+  { id: 'nouveau', name: 'Nouveau fournisseur', nature: 'Bonus', effect: "Argile Verte s'installe : 3 argiles à 1 t, prix minimum 2,75 k€." },
   { id: 'salon', name: 'Salon professionnel', nature: 'Bonus', effect: 'Chaque équipe pioche une carte gratuite de plus.' },
   { id: 'subvention', name: "Subvention à l'électrification", nature: 'Bonus', effect: 'Une usine électrique achetée ce tour coûte 10 k€ de moins.' },
-  { id: 'demande', name: 'Demande en hausse', nature: 'Bonus', effect: 'Le marché achète les briques 7 k€ au lieu de 5 k€.' },
+  { id: 'baisse', name: 'Baisse de la demande', nature: 'Malus, économique', effect: 'Le marché achète les briques 3 k€ au lieu de 4 k€.' },
+  { id: 'demande', name: 'Demande en hausse', nature: 'Bonus', effect: 'Le marché achète les briques 7 k€ au lieu de 4 k€.' },
 ]
 
 export type PhaseId =
@@ -174,8 +178,8 @@ export const PHASES: PhaseDef[] = [
     host: "L'outil donne une carte à chaque équipe. Une carte de plus coûte 1 k€, seulement pendant cette phase. Les cartes se jouent à tout moment de l'année.",
     team: 'Une carte offerte, une de plus pour 1 k€. Vos cartes se jouent à tout moment.' },
   { id: 'finance', n: 5, name: 'Finance', temps: 'Investissement', minutes: 2, decision: true,
-    say: '« Besoin de cash ? La banque prête par tranches de 10 k€, à 20 % par an. Et on ne rembourse qu’ici. »',
-    host: "Les intérêts des emprunts (20 %) sont payés en entrant dans la phase. Les équipes peuvent emprunter ou rembourser par tranches de 10 k€. Une équipe à découvert emprunte d'office.",
+    say: '« Besoin de cash ? La banque prête par tranches de 10 k€, à 10 % par an. Et on ne rembourse qu’ici. »',
+    host: "Les intérêts des emprunts (10 %) sont payés en entrant dans la phase. Les équipes peuvent emprunter ou rembourser par tranches de 10 k€. Une équipe à découvert emprunte d'office.",
     team: 'Empruntez ou remboursez par tranches de 10 k€, puis validez.' },
   { id: 'usines', n: 6, name: 'Usines', temps: 'Investissement', minutes: 3, decision: true,
     say: '« Chaque usine que vous gardez vous coûte et émet, qu’elle tourne ou non. Une usine à gaz pèse dans votre ratio carbone même si elle ne produit rien. »',

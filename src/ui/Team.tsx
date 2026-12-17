@@ -277,6 +277,7 @@ function ContractPanel({ view, send, sending }: { view: View; send: Send; sendin
       <div className="card-row">
         {t.contracts.map(c => (
           <ContractCard key={c.uid} c={c}>
+            {c.cap != null && <CapHint cap={c.cap} view={view} />}
             {c.status === 'pending' && (
               <div className="actions">
                 <button className="btn small" disabled={sending} onClick={() => send({ type: 'contract', choice: 'accept', uid: c.uid })}>Accepter</button>
@@ -315,6 +316,31 @@ function PiochePanel({ view, send, sending }: { view: View; send: Send; sending:
 }
 
 /** La main de l'équipe : toujours visible, chaque carte se joue à tout moment. */
+/** Ratio estimé pour un contrat à plafond : ce que les usines émettent par brique, et ce qu'il reste pour l'argile. */
+function CapHint({ cap, view }: { cap: number; view: View }) {
+  const t = view.team
+  if (!t.factories.length || !view.capacity) return null
+  const fco2 = t.factories.reduce((a, f) => a + FACTORIES[f.type].co2, 0)
+  const perBrick = fco2 / view.capacity
+  const room = Math.round((cap - perBrick) * 100) / 100
+  const clays = [...SUPPLIERS, BONUS_SUPPLIER, { name: 'Réemploi', t: 0.5 }, { name: 'BlueOn', t: 1 }]
+    .filter(x => x.t <= room + 1e-9).sort((a, b) => b.t - a.t)
+  const tone = room >= 4 ? 'ok' : room >= 0.5 ? 'warn' : 'bad'
+  const label = room >= 4 ? 'Tenable avec toute argile' : room >= 0.5 ? `Tenable si argile ≤ ${fmt(room)} t` : 'Intenable avec vos usines'
+  return (
+    <p className="row" style={{ gap: 4, margin: 0 }}>
+      <span className={`status ${tone === 'ok' ? 'ok' : 'wait'}`} style={tone === 'bad' ? { background: '#f6dcd8', color: '#8a2b1f' } : undefined}>{label}</span>
+      <InfoTip label="Comment c'est calculé">
+        Vos usines émettent {fmt(fco2)} t par an pour {view.capacity} briques au plus, soit {fmt(perBrick, 2)} t par brique.
+        {room >= 0.5
+          ? <> Il reste {fmt(room)} t par brique pour l'argile : {clays.map(x => `${x.name} (${fmt(x.t)} t)`).join(', ')}.</>
+          : <> Il ne reste rien pour l'argile : il faut une usine électrique.</>}
+        {' '}Usines pas pleines ou coup bas : le ratio monte.
+      </InfoTip>
+    </p>
+  )
+}
+
 function FinancePanel({ view, send, sending }: { view: View; send: Send; sending: boolean }) {
   const t = view.team
   const debt = t.debt ?? 0

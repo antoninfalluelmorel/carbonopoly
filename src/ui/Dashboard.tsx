@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { PARAMS } from '../game/data'
-import { CO2_KEYS, FLOW_KEYS, emptyCo2, emptyFlows } from '../game/engine'
-import type { Co2By, Flows, PublicView, TeamView } from '../game/engine'
+import { CO2_KEYS, FLOW_KEYS, brickStats, brickTotals, emptyCo2, emptyFlows } from '../game/engine'
+import type { Co2By, Flows, PublicView, RoundRecord, TeamView } from '../game/engine'
 import { fmt, keur, tonnes } from './common'
 
 // Tableau de bord d'une équipe : tout ce qu'elle possède, dépense, gagne et émet.
@@ -107,6 +107,8 @@ export default function Dashboard({ view, pv }: { view: TeamView; pv: PublicView
           <small className="muted">CO2 de l'année (usines + argile achetée + cartes) divisé par les briques produites.</small>
         </div>
       </div>
+
+      <BrickCard view={view} pv={pv} />
 
       <div className="card stack">
         <h3 style={{ margin: 0 }}>CO2 cumulé : vous et les autres</h3>
@@ -297,6 +299,55 @@ function Lines({ series, labels, unit, fmtV, legend, refLines = [] }: {
         {labels.map((_, i) => <rect key={i} x={x(i) - (W - P * 2) / n / 2} y={0} width={(W - P * 2) / n} height={H} fill="transparent" onMouseEnter={() => setHover(i)} />)}
         {hover != null && <Tip W={W} x={x(hover)} y={40} text={`${labels[hover]} : ${series.filter(s => Number.isFinite(s.values[hover])).map(s => (series.length > 1 ? `${s.name.split(' ').pop()} ${fmtV(s.values[hover])}` : fmtV(s.values[hover]))).join(' · ') || '—'}`} />}
       </svg>
+    </div>
+  )
+}
+
+const pct = (v: number | null) => (v == null ? '—' : `${Math.round(v * 100)} %`)
+const kOrDash = (v: number | null) => (v == null ? '—' : keur(Math.round(v * 100) / 100))
+
+/** Argile achetée, briques produites et vendues, coût de revient et marge par brique. */
+function BrickCard({ view, pv }: { view: TeamView; pv: PublicView }) {
+  const t = view.team
+  const hist = t.history
+  const inProgress = !pv.finished && hist[hist.length - 1]?.round !== pv.round
+  const curRec: RoundRecord | null = inProgress ? {
+    round: pv.round, cash: t.cash, co2Round: 0, co2Total: 0, bricks: t.produced, ratio: t.ratio, income: 0, penalties: 0, market: 0,
+    flows: t.year?.flows ?? emptyFlows(), clayIn: t.year?.clayIn ?? 0,
+    soldContract: t.deliveries.reduce((a, d) => a + d.delivered, 0), soldMarket: t.plan.sold ?? 0, bricksStock: t.bricks,
+  } : null
+  const rows = [...hist, ...(curRec ? [curRec] : [])]
+  const tot = brickTotals(hist)
+  return (
+    <div className="card stack">
+      <h3 style={{ margin: 0 }}>Vos briques</h3>
+      <div className="stats">
+        <div className="stat"><span>Argile achetée</span><b>{tot.clayIn}</b></div>
+        <div className="stat"><span>Briques produites</span><b>{tot.bricks}</b></div>
+        <div className="stat"><span>Vendues (contrats · marché)</span><b>{tot.soldContract} · {tot.soldMarket}</b></div>
+        <div className="stat"><span>Marge par brique</span><b>{kOrDash(tot.margin)}</b></div>
+        <div className="stat"><span>Taux de marge</span><b>{pct(tot.rate)}</b></div>
+      </div>
+      <div className="scroll">
+        <table className="dash-table">
+          <thead><tr><th>Année</th><th className="num">Argile achetée</th><th className="num">Produites</th><th className="num">Contrats</th><th className="num">Marché</th><th className="num">En stock</th><th className="num">Coût de revient</th><th className="num">Prix moyen</th><th className="num">Marge / brique</th><th className="num">Taux</th></tr></thead>
+          <tbody>
+            {rows.map(r => {
+              const b = brickStats(r)
+              return (
+                <tr key={r.round}>
+                  <td>{yearLabel(r.round)}{curRec === r ? ' (en cours)' : ''}</td>
+                  <td className="num">{r.clayIn ?? '—'}</td><td className="num">{r.bricks}</td>
+                  <td className="num">{r.soldContract ?? '—'}</td><td className="num">{r.soldMarket ?? '—'}</td><td className="num">{r.bricksStock ?? '—'}</td>
+                  <td className="num">{kOrDash(b.unitCost)}</td><td className="num">{kOrDash(b.unitPrice)}</td>
+                  <td className="num"><b>{kOrDash(b.margin)}</b></td><td className="num">{pct(b.rate)}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+      <small className="muted">Coût de revient : argile achetée et fonctionnement des usines, divisés par les briques produites. Prix moyen : contrats et marché, divisés par les briques vendues. Hors achats d'usines, pénalités et carbone.</small>
     </div>
   )
 }

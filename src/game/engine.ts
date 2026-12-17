@@ -27,6 +27,7 @@ export interface RoundRecord {
   // Ajoutés après la première version : absents des parties plus anciennes.
   flows?: Flows; co2By?: Co2By; clay?: number; bricksStock?: number; gaz?: number; elec?: number
   share?: number // cours de bourse (public)
+  clayIn?: number; soldContract?: number; soldMarket?: number // briques et argile de l'année
 }
 /** Mouvements de trésorerie de l'année, par poste (k€, signés : + recette, − dépense). */
 export const FLOW_KEYS = ['ventes', 'marche', 'argile', 'usines', 'fonctionnement', 'cartes', 'penalites', 'emprunts', 'interets', 'autres'] as const
@@ -62,7 +63,7 @@ export interface TeamState {
   deliveries: Delivery[]
   debt?: number // emprunts en cours (k€)
   sentiment?: number // part d'aléatoire du cours de bourse
-  year?: { flows: Flows; co2: Co2By }
+  year?: { flows: Flows; co2: Co2By; clayIn?: number }
   peek: string | null
   history: RoundRecord[]
   messages: { at: number; text: string; tone: 'info' | 'ok' | 'err' }[]
@@ -81,6 +82,7 @@ export interface GameState {
   order: string[] // ordre des équipes ce tour
   teamIds: string[] // ordre des sièges
   rounds?: number // nombre d'années de la partie
+  clayHike?: number // cartes « Flambée des cours de l'argile » jouées cette année
   regulations: string[]
   regDrawn: string | null
   event: string
@@ -119,6 +121,32 @@ function log(s: GameState, text: string) {
   s.log.push({ at: Date.now(), round: s.round, text })
   if (s.log.length > 300) s.log.splice(0, s.log.length - 300)
 }
+function gotClay(t: TeamState, q: number) {
+  if (t.year) t.year.clayIn = (t.year.clayIn ?? 0) + q
+}
+
+/** Briques de l'année : coût de revient (argile + fonctionnement des usines), prix moyen, marge. */
+export function brickStats(r: { flows?: Flows; bricks: number; soldContract?: number; soldMarket?: number }) {
+  const f = r.flows ?? emptyFlows()
+  const sold = (r.soldContract ?? 0) + (r.soldMarket ?? 0)
+  const cost = -(f.argile + f.fonctionnement)
+  const unitCost = r.bricks > 0 ? cost / r.bricks : null
+  const unitPrice = sold > 0 ? (f.ventes + f.marche) / sold : null
+  const margin = unitCost != null && unitPrice != null ? unitPrice - unitCost : null
+  const rate = margin != null && unitPrice ? margin / unitPrice : null
+  return { sold, cost, unitCost, unitPrice, margin, rate }
+}
+/** Les mêmes chiffres cumulés sur toute la partie. */
+export function brickTotals(h: RoundRecord[]) {
+  const flows = emptyFlows()
+  for (const r of h) if (r.flows) for (const k of FLOW_KEYS) flows[k] += r.flows[k]
+  const tot = {
+    flows, bricks: h.reduce((a, r) => a + r.bricks, 0), clayIn: h.reduce((a, r) => a + (r.clayIn ?? 0), 0),
+    soldContract: h.reduce((a, r) => a + (r.soldContract ?? 0), 0), soldMarket: h.reduce((a, r) => a + (r.soldMarket ?? 0), 0),
+  }
+  return { ...tot, ...brickStats(tot) }
+}
+
 function tell(t: TeamState, text: string, tone: 'info' | 'ok' | 'err' = 'info') {
   t.messages.push({ at: Date.now(), text, tone })
   if (t.messages.length > 30) t.messages.splice(0, t.messages.length - 30)
@@ -149,7 +177,7 @@ export const EV = {
   penurie: (c: RoundCtx) => [1, 2, 3][eventLevel(c) - 1],
   secheresse: (c: RoundCtx) => [2, 1, 0][eventLevel(c) - 1],
   verte: (c: RoundCtx) => [3, 4, 5][eventLevel(c) - 1],
-  demande: (c: RoundCtx) => [7, 8, 9][eventLevel(c) - 1],
+  demande: (_c: RoundCtx) => 7, // « Demande en hausse » : 7 k€ la brique (équilibrage du 17/12)
   salon: (c: RoundCtx) => [1, 1, 2][eventLevel(c) - 1],
 }
 /** Effet d'un événement l'année donnée (texte affiché aux joueurs). */
@@ -161,10 +189,11 @@ export function eventText(id: string, round: RoundCtx): string {
     case 'penurie': return `Chaque fournisseur offre ${EV.penurie(round)} argile${EV.penurie(round) > 1 ? 's' : ''} de moins.`
     case 'canicule': return `Chaque usine transforme ${EV.caniculeCap(round)} argiles au plus cette année.`
     case 'secheresse': return EV.secheresse(round) ? `La carrière locale n'offre que ${EV.secheresse(round)} argile${EV.secheresse(round) > 1 ? 's' : ''}${hard ? ', et ReTerre 2 au plus' : ''}.` : "La carrière locale n'offre rien, et ReTerre 2 argiles au plus."
-    case 'nouveau': return `Argile Verte s'installe : ${EV.verte(round)} argiles à 1 t, prix minimum 3 k€.`
+    case 'nouveau': return `Argile Verte s'installe : ${EV.verte(round)} argiles à 1 t, prix minimum ${String(BONUS_SUPPLIER.min).replace('.', ',')} k€.`
     case 'salon': return `Chaque équipe pioche ${EV.salon(round)} carte${EV.salon(round) > 1 ? 's' : ''} gratuite${EV.salon(round) > 1 ? 's' : ''} de plus.`
     case 'subvention': return `Une usine électrique achetée cette année coûte ${EV.subvention(round)} k€ de moins.`
     case 'demande': return `Le marché achète les briques ${EV.demande(round)} k€ au lieu de ${PARAMS.marketPrice} k€.`
+    case 'baisse': return `Le marché achète les briques ${PARAMS.marketPriceLow} k€ au lieu de ${PARAMS.marketPrice} k€.`
     default: return eventDef(id)?.effect ?? ''
   }
 }
@@ -244,11 +273,12 @@ function currentSuppliers(s: GameState): SupplierOffer[] {
   if (s.event === 'penurie') list = list.map(x => ({ ...x, qty: Math.max(0, x.qty - EV.penurie(s)) }))
   if (s.event === 'secheresse') list = list.map(x => (x.id === 'carriere' ? { ...x, qty: Math.min(EV.secheresse(s), x.qty) } : eventLevel(s) >= 2 && x.id === 'reterre' ? { ...x, qty: Math.min(2, x.qty) } : x))
   list = list.filter(x => x.qty > 0)
+  const hike = s.clayHike ? PARAMS.clayHike * s.clayHike : 0
   list = list.map(x => {
     let t = x.t, surcharge = 0
     if (!x.data && hasReg(s, 'donnees')) t = 6
     if (x.id === 'terra' && hasReg(s, 'macf')) surcharge = 1
-    return { ...x, t, surcharge }
+    return { ...x, t, surcharge, min: x.min + hike }
   })
   return list
 }
@@ -302,6 +332,7 @@ function startRound(s: GameState) {
   s.order = Array.from({ length: n }, (_, i) => s.teamIds[(s.firstSeat + i) % n])
   s.auction = null
   s.regDrawn = null
+  s.clayHike = 0
   for (const t of Object.values(s.teams)) {
     t.flags = { ...t.flags, acv: false, fidele: false, ecosource: false, panne: false, denonce: false, coupRecu: false, extraDraw: false, boughtNoData: false, audit: false, nego: false, donnee: false }
     t.year = { flows: emptyFlows(), co2: emptyCo2() }
@@ -468,6 +499,7 @@ function resolveAuction(s: GameState) {
       stock -= served
       lines.push({ team: tid, supplier: sup.id, price: o.price, asked: o.qty, served })
       if (!served) continue
+      gotClay(t, served)
       const paid = served * (unit - (t.flags.nego ? 0.5 : 0))
       book(t, 'argile', -paid)
       // « Donnée fournisseur obtenue » : l'argile sans donnée compte sa vraie valeur pour cette équipe.
@@ -482,7 +514,7 @@ function resolveAuction(s: GameState) {
   log(s, 'Enchères résolues.')
 }
 
-export const marketPrice = (s: GameState) => (s.event === 'demande' ? EV.demande(s) : PARAMS.marketPrice)
+export const marketPrice = (s: GameState) => (s.event === 'demande' ? EV.demande(s) : s.event === 'baisse' ? PARAMS.marketPriceLow : PARAMS.marketPrice)
 
 /** Livre un contrat accepté avec les briques en stock (contrat à plafond : il faut tenir le ratio de l'année). */
 function deliverContract(t: TeamState, c: Contract) {
@@ -552,6 +584,7 @@ function closeYear(s: GameState) {
       clay: clayCount(t), bricksStock: t.bricks,
       gaz: t.factories.filter(f => f.type === 'gaz').length, elec: t.factories.filter(f => f.type === 'elec').length,
       share: shareValue(s, t),
+      clayIn: t.year?.clayIn ?? 0, soldContract: t.deliveries.reduce((a, d) => a + d.delivered, 0), soldMarket: t.plan.sold ?? 0,
     })
     t.co2Extra = 0
   }
@@ -739,7 +772,7 @@ export function applyAction(prev: GameState, teamId: string, a: Action): ActionR
           const q = num(a.qty ?? 2, 0, 2)
           if (!Number.isInteger(q)) return fail('Quantité invalide')
           if (q * 3.5 > t.cash + 1e-9) return fail('Trésorerie insuffisante.')
-          if (q > 0) { book(t, 'argile', -q * 3.5); t.clay.push({ supplier: 'blueon', name: 'BlueOn', qty: q, t: 1 }); emit(t, 'argile', q) }
+          if (q > 0) { gotClay(t, q); book(t, 'argile', -q * 3.5); t.clay.push({ supplier: 'blueon', name: 'BlueOn', qty: q, t: 1 }); emit(t, 'argile', q) }
           break
         }
         case 'ecosource': t.flags.ecosource = true; break
@@ -751,10 +784,11 @@ export function applyAction(prev: GameState, teamId: string, a: Action): ActionR
           if (t.flags.rd) return fail('Votre équipe R&D est déjà en place.')
           if (t.cash < 10) return fail('Trésorerie insuffisante (10 k€).')
           book(t, 'cartes', -10); t.flags.rd = true; break
-        case 'reemploi': t.clay.push({ supplier: 'reemploi', name: 'Réemploi', qty: 2, t: 0.5 }); emit(t, 'argile', 1); break
+        case 'reemploi': t.clay.push({ supplier: 'reemploi', name: 'Réemploi', qty: 2, t: 0.5 }); emit(t, 'argile', 1); gotClay(t, 2); break
         case 'cadre': t.contracts.push({ uid: uid(s, 'c'), kind: 'standard', name: 'Contrat-cadre', bricks: 3, price: 8, cap: null, missing: PARAMS.missingPenalty, extra: true, status: 'accepted' }); break
         case 'aide': t.flags.elecDiscount += 15; break
         case 'veille': t.peek = s.decks.reg[0] ?? null; break
+        case 'flambee': s.clayHike = (s.clayHike ?? 0) + 1; for (const o of Object.values(s.teams)) if (o.id !== t.id) tell(o, `${t.name} joue « ${def.name} » : ${def.effect}`, 'err'); break
         case 'fidele': t.flags.fidele = true; break
         case 'denonciation': book(target!, 'penalites', -3); target!.flags.denonce = true; autoLoan(s, target!); break
         case 'enjolivee': emit(target!, 'cartes', 5, true); break

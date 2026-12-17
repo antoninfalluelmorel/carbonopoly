@@ -198,7 +198,7 @@ describe('moteur', () => {
     expect(r.state.teams.t0.cash).toBe(cash + 15)
   })
 
-  it('emprunte, paie 20 % d\'intérêts et compte la dette dans le score', () => {
+  it('emprunte, paie 10 % d\'intérêts et compte la dette dans le score', () => {
     let s = newGame(teams(3), seeded(43))
     while (phaseOf(s).id !== 'finance') s = nextPhase(s)
     const before = score(s, s.teams.t0).total
@@ -208,7 +208,7 @@ describe('moteur', () => {
     expect(score(s, s.teams.t0).total).toBe(before)
     while (!(phaseOf(s).id === 'finance' && s.round === 2)) s = nextPhase(s)
     expect(s.teams.t0.history[0].flows!.emprunts).toBe(20)
-    expect(s.teams.t0.year!.flows.interets).toBe(-4)
+    expect(s.teams.t0.year!.flows.interets).toBe(-2)
   })
 
   it('explique la capacité réduite par la canicule et la panne', () => {
@@ -220,6 +220,19 @@ describe('moteur', () => {
     const m = capacityMods(s, t)
     expect(m.base).toBe(12)
     expect(m.base + m.mods.reduce((a, x) => a + x.delta, 0)).toBe(teamView(s, 't0').capacity)
+  })
+
+  it('« Flambée des cours de l\'argile » monte tous les minimums de 1 k€', () => {
+    let s = newGame(teams(3), seeded(46))
+    while (phaseOf(s).id !== 'usines') s = nextPhase(s)
+    s.teams.t0.hand.push({ uid: 'kf', id: 'flambee' })
+    const r = applyAction(s, 't0', { type: 'play_card', card: 'kf' })
+    if (!r.ok) throw new Error(r.msg); s = r.state
+    s = nextPhase(s)
+    const terra = s.suppliers.find(x => x.id === 'terra')
+    expect(terra?.min).toBe(3)
+    while (phaseOf(s).id !== 'encheres' || s.round === 1) s = nextPhase(s)
+    expect(s.suppliers.find(x => x.id === 'carriere')?.min ?? 3.25).toBe(3.25)
   })
 
   it('valide les finances, puis bloque les emprunts', () => {

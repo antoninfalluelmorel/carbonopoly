@@ -6,7 +6,7 @@ import { hostSession, loadBots, saveBots } from '../lib/store'
 import type { LobbyBot } from '../lib/store'
 import { FACTORIES, PARAMS, DECOR } from '../game/data'
 import {
-  EV, adjust, roundsOf, applyAction, isReady, runCost, newGame, nextPhase, phaseOf, publicView, teamView, yearOf,
+  EV, adjust, roundsOf, brickTotals, applyAction, isReady, runCost, newGame, nextPhase, phaseOf, publicView, teamView, yearOf,
 } from '../game/engine'
 import type { Action, BotLevel, GameState, PublicView } from '../game/engine'
 import { BOT_LEVELS, BOT_NAMES, botLevelName, botPending, playBots } from '../game/bots'
@@ -187,6 +187,7 @@ export default function Host({ gameId }: { gameId: string }) {
             <p className="say">« Regardez le classement à la seule trésorerie, puis le classement une fois le carbone compté. L’équipe la plus riche est-elle aussi la gagnante ? Ce que vous transmettez à la génération suivante, c’est aussi votre empreinte carbone. »</p>
             <Ranking pv={pv} />
             <EndCharts pv={pv} />
+            <BrickDebrief s={state} />
             <div className="card stack"><h3 style={{ margin: 0 }}>Cours de bourse</h3><ShareChart pv={pv} /></div>
             <Debrief />
             <div className="row"><button className="btn ghost" onClick={back} disabled={!undo.current.length}>Annuler la fin de partie</button></div>
@@ -278,7 +279,7 @@ function PhaseDetail({ s, pv }: { s: GameState; pv: PublicView }) {
     case 'evenement':
       return <div className="drawn"><EventCard id={s.event} text={pv.eventText} /></div>
     case 'finance':
-      return <p className="note">Intérêts payés (20 % de la dette). Les équipes empruntent ou remboursent par tranches de 10 k€ depuis leur écran. Les dettes restent confidentielles.</p>
+      return <p className="note">Intérêts payés (10 % de la dette). Les équipes empruntent ou remboursent par tranches de 10 k€ depuis leur écran. Les dettes restent confidentielles.</p>
     case 'contrats':
       return <p className="note">Chaque équipe voit ses contrats sur son écran : accepter, refuser, ou en piocher d'autres (gratuit, puis 1 k€, 2 k€…). Ils restent confidentiels.</p>
     case 'usines':
@@ -315,6 +316,32 @@ function PhaseDetail({ s, pv }: { s: GameState; pv: PublicView }) {
         </div>
       )
   }
+}
+
+/** Débriefing : l'économie de la brique, équipe par équipe (révélée en fin de partie). */
+function BrickDebrief({ s }: { s: GameState }) {
+  const rows = s.teamIds.map(id => ({ t: s.teams[id], x: brickTotals(s.teams[id].history) }))
+  const k2 = (v: number | null) => (v == null ? '—' : keur(Math.round(v * 100) / 100))
+  return (
+    <div className="card stack">
+      <h3 style={{ margin: 0 }}>L'économie de vos briques</h3>
+      <div className="scroll">
+        <table className="dash-table">
+          <thead><tr><th>Briqueterie</th><th className="num">Argile achetée</th><th className="num">Briques produites</th><th className="num">Vendues aux contrats</th><th className="num">Vendues au marché</th><th className="num">Coût de revient</th><th className="num">Prix moyen</th><th className="num">Marge / brique</th><th className="num">Taux de marge</th><th className="num">CO2 / brique</th></tr></thead>
+          <tbody>{rows.map(({ t, x }) => (
+            <tr key={t.id}>
+              <td><span className="dot" style={{ background: t.color }} /> {t.name}</td>
+              <td className="num">{x.clayIn}</td><td className="num">{x.bricks}</td><td className="num">{x.soldContract}</td><td className="num">{x.soldMarket}</td>
+              <td className="num">{k2(x.unitCost)}</td><td className="num">{k2(x.unitPrice)}</td><td className="num"><b>{k2(x.margin)}</b></td>
+              <td className="num">{x.rate == null ? '—' : `${Math.round(x.rate * 100)} %`}</td>
+              <td className="num">{x.bricks ? `${fmt(t.co2Total / x.bricks, 2)} t` : '—'}</td>
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>
+      <small className="muted">« Qui a la meilleure marge ? Est-ce aussi celui qui émet le moins par brique ? »</small>
+    </div>
+  )
 }
 
 /** Résultats des enchères, fournisseur par fournisseur : qui a eu combien d'argiles, à quel prix. */

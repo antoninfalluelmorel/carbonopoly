@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { newGame, nextPhase, score } from './engine'
+import { brickTotals, newGame, nextPhase, score } from './engine'
 import type { BotLevel, GameState } from './engine'
 import { botPending, playBots } from './bots'
 
@@ -26,6 +26,9 @@ describe('robots', () => {
       for (const t of Object.values(s.teams)) {
         expect(t.cash).toBeGreaterThanOrEqual(0)
         expect(t.history).toHaveLength(6)
+        const b = brickTotals(t.history)
+        expect(b.soldContract + b.soldMarket + t.bricks).toBe(b.bricks)
+        expect(b.clayIn).toBeGreaterThan(0)
         expect(t.messages.filter(m => m.tone === 'err' && /invalide|introuvable|inconnue/.test(m.text))).toEqual([])
       }
     }

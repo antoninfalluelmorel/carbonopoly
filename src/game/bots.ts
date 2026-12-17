@@ -248,7 +248,7 @@ function planBids(s: GameState, t: TeamState, level: BotLevel, rnd: Rnd): Offer[
 
 // ---------- finance ----------
 
-/** Emprunts : à 20 % par an, les robots remboursent dès qu'ils peuvent. */
+/** Emprunts : à 10 % par an, les robots remboursent dès qu'ils peuvent. */
 function doFinance(s: GameState, id: string, level: BotLevel): GameState {
   const t = s.teams[id]
   const debt = t.debt ?? 0
@@ -315,6 +315,8 @@ function cardMove(s: GameState, t: TeamState, cardId: string, level: BotLevel, r
       return t.bricks - needed >= 3 ? {} : null
     }
     case 'panne': case 'rupture': return ph === 'production' ? {} : null
+    // Fait monter les prix de tout le monde : intéressant quand on a déjà son argile.
+    case 'flambee': return ph === 'usines' && clayCount(t) >= (smart ? maxClayUseful(s, t) / 2 : 1) ? {} : null
     case 'denonciation': case 'enjolivee': return ph === 'livraison' || (!smart && ph === 'encheres') ? {} : null
   }
   return def.until && ph === def.until ? {} : null
