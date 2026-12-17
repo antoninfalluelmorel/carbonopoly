@@ -77,7 +77,7 @@ export default function Solo() {
 
   return (
     <TeamGame
-      pv={publicView(state)} view={{ ...teamView(state, ME), pin: '' }} send={send} sending={false} err={err} teamId={`solo-${state.teamIds.join('')}`}
+      pv={publicView(state)} view={{ ...teamView(state, ME), pin: '' }} send={send} sending={false} err={err} teamId={ME}
       header={<><span className="pill">Partie solo</span><button className="btn small ghost" onClick={quit}>{state.finished ? 'Nouvelle partie' : 'Abandonner'}</button></>}
       controls={controls}
     />
