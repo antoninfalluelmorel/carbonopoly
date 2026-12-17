@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyAction, newGame, nextPhase, phaseOf, produce, publicView, score, teamView } from './engine'
+import { applyAction, isReady, newGame, nextPhase, phaseOf, produce, publicView, score, teamView } from './engine'
 import type { GameState } from './engine'
 
 function seeded(seed: number) {
@@ -23,7 +23,17 @@ function play(s: GameState, rnd: () => number) {
       const offers = s.suppliers.map(sp => ({ supplier: sp.id, price: sp.min + Math.round(rnd() * 2), qty: 1 + Math.floor(rnd() * 2) }))
       r = applyAction(s, id, { type: 'bids', offers })
     }
-    if (ph === 'livraison') r = applyAction(s, id, { type: 'delivery', keep: 0 })
+    if (ph === 'contrats') {
+      if (rnd() < 0.3) { r = applyAction(s, id, { type: 'contract', choice: 'draw' }); if (r.ok) s = r.state }
+      for (const c of s.teams[id].contracts.filter(c => c.status === 'pending')) {
+        r = applyAction(s, id, { type: 'contract', choice: rnd() < 0.2 ? 'refuse' : 'accept', uid: c.uid }); if (r.ok) s = r.state
+      }
+      r = undefined
+    }
+    if (ph === 'livraison') {
+      for (const c of s.teams[id].contracts) { r = applyAction(s, id, { type: 'deliver', uid: c.uid }); if (r.ok) s = r.state }
+      r = applyAction(s, id, { type: 'sell', qty: Math.floor(s.teams[id].bricks / 2) })
+    }
     if (r && r.ok) s = r.state
   }
   return s
@@ -126,18 +136,40 @@ describe('moteur', () => {
     expect(s2.length).toBeLessThan(s4.length)
   })
 
-  it('permet de repiocher une fois puis de refuser un contrat', () => {
+  it('pioche des contrats de plus en plus chers et les décide un par un', () => {
     let s = newGame(teams(3), seeded(19))
     while (phaseOf(s).id !== 'contrats') s = nextPhase(s)
     const cash = s.teams.t0.cash
-    let r = applyAction(s, 't0', { type: 'contract', choice: 'redraw' })
+    const first = s.teams.t0.contracts[0].uid
+    for (const cost of [1, 2]) {
+      const r = applyAction(s, 't0', { type: 'contract', choice: 'draw' })
+      if (!r.ok) throw new Error(r.msg); s = r.state
+      expect(s.teams.t0.cash).toBe(cash - (cost === 1 ? 1 : 3))
+    }
+    expect(s.teams.t0.contracts).toHaveLength(3)
+    let r = applyAction(s, 't0', { type: 'contract', choice: 'refuse', uid: first })
     if (!r.ok) throw new Error(r.msg); s = r.state
-    expect(s.teams.t0.cash).toBe(cash - 1)
-    expect(applyAction(s, 't0', { type: 'contract', choice: 'redraw' }).ok).toBe(false)
-    r = applyAction(s, 't0', { type: 'contract', choice: 'refuse' })
-    if (!r.ok) throw new Error(r.msg); s = r.state
-    expect(s.teams.t0.contracts.filter(c => !c.extra)).toHaveLength(0)
-    expect(applyAction(s, 't0', { type: 'contract', choice: 'accept' }).ok).toBe(false)
+    expect(isReady(s, s.teams.t0)).toBe(false)
+    for (const c of s.teams.t0.contracts) { r = applyAction(s, 't0', { type: 'contract', choice: 'accept', uid: c.uid }); if (!r.ok) throw new Error(r.msg); s = r.state }
+    expect(isReady(s, s.teams.t0)).toBe(true)
+    expect(applyAction(s, 't0', { type: 'contract', choice: 'refuse', uid: s.teams.t0.contracts[0].uid }).ok).toBe(false)
+  })
+
+  it('joue une carte à tout moment, sauf quand elle n\'a plus d\'effet', () => {
+    let s = newGame(teams(3), seeded(29))
+    s.teams.t0.hand.push({ uid: 'x1', id: 'ecosource' }, { uid: 'x2', id: 'enjolivee' })
+    while (phaseOf(s).id !== 'production') s = nextPhase(s)
+    expect(applyAction(s, 't0', { type: 'play_card', card: 'x1' }).ok).toBe(false)
+    const r = applyAction(s, 't0', { type: 'play_card', card: 'x2', target: 't1' })
+    expect(r.ok).toBe(true)
+  })
+
+  it('ACV : une usine fait 1 brique de plus, même en canicule', () => {
+    const s = newGame(teams(3), seeded(31))
+    s.teams.t0.flags.acv = true
+    expect(produce(s, s.teams.t0, 4)).toEqual({ bricks: 5, used: 4 })
+    s.event = 'canicule'
+    expect(produce(s, s.teams.t0, 4)).toEqual({ bricks: 4, used: 3 })
   })
 
   it('plafonne la production à la capacité des usines', () => {

@@ -89,9 +89,9 @@ export default function Backstage({ gameId }: { gameId: string }) {
                       <dt>Argiles</dt><dd>{clayCount(t)}{t.clay.length ? ` (${t.clay.map(l => `${l.qty} ${l.name}`).join(', ')})` : ''}</dd>
                       <dt>Briques</dt><dd>{t.bricks}</dd>
                       {t.ratio != null && <><dt>Ratio de l'année</dt><dd>{fmt(t.ratio, 2)} t/brique</dd></>}
-                      <dt>Contrat</dt><dd>{t.plan.contractDone ? (t.contracts.length ? 'accepté' : 'refusé') : 'en attente'}{t.plan.redrawn ? ' · repioché' : ''}</dd>
+                      <dt>Contrats</dt><dd>{t.contracts.length} · {t.plan.draws} pioché{t.plan.draws > 1 ? 's' : ''}{t.contracts.some(c => c.status === 'pending') ? ' · décision en attente' : ''}</dd>
                     </dl>
-                    {t.contracts.length > 0 && <div className="drawn">{t.contracts.map(c => <ContractCard key={c.uid} c={c} />)}</div>}
+                    {t.contracts.length > 0 && <div className="drawn">{t.contracts.map(c => <ContractCard key={c.uid} c={c} delivery={t.deliveries.find(d => d.contract === c.uid)} />)}</div>}
                     {t.bids.length > 0 && (
                       <div><b>Offres</b>{t.bids.map(b => <div key={b.supplier}><small>{state.suppliers.find(x => x.id === b.supplier)?.name ?? b.supplier} : {b.qty} × {keur(b.price)}</small></div>)}</div>
                     )}

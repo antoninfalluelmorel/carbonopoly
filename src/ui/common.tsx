@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { PHASES, eventLabel, regLabel } from './labels'
 import { cardDef } from '../game/engine'
-import type { Card, Contract, PublicView } from '../game/engine'
+import type { Card, Contract, Delivery, PublicView } from '../game/engine'
+import { FACTORIES, PARAMS } from '../game/data'
+import { Arrow, Brick, Clay, Cloud, Doc, Factory, Money } from './icons'
 
 export const fmt = (n: number, d = 1) => (Math.round(n * 10 ** d) / 10 ** d).toLocaleString('fr-FR')
 export const keur = (n: number) => `${fmt(n, 2)} k€`
@@ -53,27 +55,50 @@ export function Timer({ since, minutes }: { since: number; minutes: number }) {
   return <span className={`timer ${left < 0 ? 'late' : ''}`} title={left < 0 ? 'Temps dépassé' : 'Temps restant'}>{txt}</span>
 }
 
-export function ContractCard({ c }: { c: Contract }) {
+/** Tampon posé sur une carte (« Accepté », « Livré »…) plutôt qu'un bandeau de texte. */
+export function Stamp({ children, tone = 'ok' }: { children: ReactNode; tone?: 'ok' | 'bad' | 'wait' }) {
+  return <span className={`stamp ${tone}`}>{children}</span>
+}
+
+export function ContractCard({ c, children, delivery }: { c: Contract; children?: ReactNode; delivery?: Delivery }) {
+  const stamp = delivery
+    ? <Stamp tone={delivery.status === 'livré' ? 'ok' : 'bad'}>{delivery.status}</Stamp>
+    : c.status === 'accepted' ? <Stamp>Accepté</Stamp> : null
   return (
-    <div className={`gcard contract ${c.cap != null ? 'cap' : ''}`}>
-      <span className="kind">{c.extra ? 'Contrat en plus' : 'Contrat'}</span>
+    <div className={`gcard contract ${c.cap != null ? 'cap' : ''} ${c.status === 'pending' ? 'pending' : ''}`}>
+      {stamp}
+      <span className="kind"><Doc size={16} /> {c.extra ? 'Contrat-cadre' : 'Contrat'}</span>
       <h4>{c.name}</h4>
-      <p><b>{c.bricks} briques</b> à {keur(c.price)} la brique</p>
-      <p>{c.cap != null ? <>Plafond carbone : <b>{fmt(c.cap)} t par brique</b></> : 'Sans condition carbone'}</p>
-      <p className="real">Brique manquante : {keur(c.missing)}{c.cap != null ? ' · plafond dépassé : contrat non payé, 2,5 k€ par brique' : ''}</p>
+      <div className="row" style={{ gap: 6 }}>
+        <b className="big-n">{c.bricks}</b><Brick size={22} title="briques" />
+        <span className="muted">×</span><b>{keur(c.price)}</b>
+      </div>
+      <p title={c.cap != null ? `Si votre ratio de l'année dépasse ${fmt(c.cap)} t par brique : contrat non payé et ${keur(PARAMS.capPenaltyPerBrick)} de pénalité par brique.` : undefined}>
+        {c.cap != null ? <span className="row" style={{ gap: 4 }}><Cloud size={18} /> plafond <b>{fmt(c.cap)} t</b> / brique</span> : <span className="muted">Sans plafond carbone</span>}
+      </p>
+      <p className="real" title="Pénalité par brique non livrée">Brique manquante : −{keur(c.missing)}</p>
+      {delivery && <p className="real">{delivery.delivered}/{c.bricks} livrées · +{keur(delivery.income + delivery.bonus)}{delivery.penalty ? ` · −${keur(delivery.penalty)}` : ''}</p>}
+      {children}
     </div>
   )
 }
 
-export function PiocheCard({ c, children }: { c: Card; children?: ReactNode }) {
+const AXIS_COLOR: Record<string, string> = {
+  Achats: '#3a6ea5', 'Écoconception': '#2f8f6b', 'Économie circulaire': '#4f8f32', Production: '#c99a1a', Vente: '#b4532f', 'Réglementation': '#6a4ce2', 'Coup bas': '#3a3940',
+}
+
+/** Carte de la pioche, façon carte à jouer : bandeau coloré par axe, grand picto, effet, et ce qui existe en vrai. */
+export function PiocheCard({ c, children, blocked }: { c: Card; children?: ReactNode; blocked?: string | null }) {
   const d = cardDef(c.id)
+  const col = AXIS_COLOR[d.axis] ?? '#3a3940'
   return (
-    <div className={`gcard ${d.kind}`}>
-      <span className="kind">{d.kind === 'coup' ? 'Coup bas' : `Outil · ${d.axis}`}</span>
+    <div className={`pcard ${d.kind} ${blocked ? 'blocked' : ''}`} style={{ ['--ax' as string]: col }} title={blocked ?? undefined}>
+      <div className="pcard-head"><span>{d.kind === 'coup' ? 'Coup bas' : d.axis}</span></div>
+      <div className="pcard-art" aria-hidden="true">{d.icon}</div>
       <h4>{d.name}</h4>
-      <p>{d.effect}</p>
-      <p className="real">{d.reality}</p>
-      {children}
+      <p className="pcard-fx">{d.effect}</p>
+      <p className="pcard-real">{d.reality}</p>
+      {children && <div className="pcard-act">{children}</div>}
     </div>
   )
 }
@@ -101,37 +126,119 @@ export function EventCard({ id }: { id: string }) {
   )
 }
 
-export function Factories({ gaz, elec }: { gaz: number; elec: number }) {
+export function Factories({ gaz, elec, size = 26 }: { gaz: number; elec: number; size?: number }) {
   return (
     <div className="factories" aria-label={`${gaz} usine(s) à gaz, ${elec} électrique(s)`}>
-      {Array.from({ length: gaz }, (_, i) => <span key={`g${i}`} className="fac gaz" title="Usine à gaz">GAZ</span>)}
-      {Array.from({ length: elec }, (_, i) => <span key={`e${i}`} className="fac elec" title="Usine électrique">ÉLEC</span>)}
+      {Array.from({ length: gaz }, (_, i) => <Factory key={`g${i}`} type="gaz" size={size} />)}
+      {Array.from({ length: elec }, (_, i) => <Factory key={`e${i}`} type="elec" size={size} />)}
+      {gaz + elec === 0 && <small className="muted">aucune usine</small>}
     </div>
   )
 }
 
-/** Piste carbone : publique, comme sur le plateau. */
+/** Schéma d'une usine : 4 argiles → usine → 4 briques, coût et émissions par an. */
+export function FactorySchema({ type, cap = PARAMS.factoryCapacity, bonus = false, run, children, label }: { type: 'gaz' | 'elec'; cap?: number; bonus?: boolean; run: number; children?: ReactNode; label?: boolean }) {
+  return (
+    <div className={`fschema ${type}`}>
+      {label && <b>{FACTORIES[type].name}</b>}
+      <div className="flow-line" title={`Transforme jusqu'à ${cap} argiles en ${cap + (bonus ? 1 : 0)} briques par an`}>
+        <b>{cap}</b><Clay /><Arrow /><Factory type={type} size={30} /><Arrow /><b>{cap + (bonus ? 1 : 0)}</b><Brick />
+      </div>
+      <div className="row" style={{ gap: 12 }}>
+        <span className="row" style={{ gap: 4 }} title="Coût de fonctionnement par an"><Money size={18} /> {keur(run)}/an</span>
+        <span className="row" style={{ gap: 4 }} title="Émissions par an, même à l'arrêt"><Cloud size={18} /> {FACTORIES[type].co2} t/an</span>
+      </div>
+      {children}
+    </div>
+  )
+}
+
+/** Suivi des émissions : public. Les barres sont à l'échelle de l'équipe qui émet le plus. */
 export function Co2Track({ pv }: { pv: PublicView }) {
-  const max = Math.max(20, ...pv.teams.map(t => t.co2Total + t.co2Round))
+  const max = Math.max(1, ...pv.teams.map(t => t.co2Total + t.co2Round))
+  const showYear = pv.teams.some(t => t.co2Round > 0) && pv.phaseId !== 'bilan'
   return (
     <div className="co2-track">
       {pv.teams.map(t => (
         <div className="co2-row" key={t.id}>
           <span className="row" style={{ gap: 6, flexWrap: 'nowrap' }}><span className="dot" style={{ background: t.color }} />{t.name}</span>
-          <div className="co2-bar" title={`${tonnes(t.co2Total)} cumulées + ${tonnes(t.co2Round)} ce tour`}>
-            <i style={{ width: `${((t.co2Total + t.co2Round) / max) * 100}%`, background: `linear-gradient(90deg, ${t.color} ${(t.co2Total / Math.max(1, t.co2Total + t.co2Round)) * 100}%, #9a9aa2 0)` }} />
+          <div className="co2-bar" title={`${tonnes(t.co2Total)} les années passées${showYear ? ` + ${tonnes(t.co2Round)} cette année` : ''}`}>
+            <i style={{ width: `${(t.co2Total / max) * 100}%`, background: t.color }} />
+            {showYear && <i className="year" style={{ width: `${(t.co2Round / max) * 100}%`, ['--c' as string]: t.color }} />}
           </div>
-          <b style={{ textAlign: 'right' }}>{fmt(t.co2Total)} t</b>
+          <b className="num">{fmt(t.co2Total + (showYear ? t.co2Round : 0))} t</b>
         </div>
       ))}
-      <small>Barre grise : CO2 de l'année en cours, ajouté à la piste au bilan.</small>
+      {showYear && <small className="muted"><span className="swatch-year" /> cette année, en cours</small>}
     </div>
   )
 }
 
-export function LineChart({ series, unit, height = 180 }: { series: { name: string; color: string; values: number[] }[]; unit: string; height?: number }) {
+/** Annonce de phase, plein écran et rapide, à chaque changement de phase. */
+export function PhaseSplash({ round, phase, year }: { round: number; phase: number; year: number }) {
+  const key = `${round}-${phase}`
+  const first = useRef(true)
+  const [show, setShow] = useState<string | null>(null)
+  useEffect(() => {
+    if (first.current) { first.current = false; return }
+    setShow(key)
+    const t = setTimeout(() => setShow(null), 1300)
+    return () => clearTimeout(t)
+  }, [key])
+  if (!show) return null
+  const p = PHASES[phase]
+  return (
+    <div className="splash" onClick={() => setShow(null)} role="status">
+      <div className="splash-in">
+        {phase === 0 && <small>Année {year}</small>}
+        <b>{p.n}</b>
+        <span>{p.name}</span>
+      </div>
+    </div>
+  )
+}
+
+/** Briques possibles : stock + argiles attendues, face à la capacité et aux contrats. */
+export function CapacityGauge({ clay, incoming = 0, capacity, need, bricks = 0 }: { clay: number; incoming?: number; capacity: number; need: number; bricks?: number }) {
+  const rows = [
+    { label: 'Argiles', icon: <Clay size={18} />, a: clay, b: incoming, tip: incoming ? `${clay} en stock + ${incoming} dans vos offres` : `${clay} en stock` },
+    { label: 'Capacité', icon: <Factory size={18} />, a: capacity, b: 0, tip: `Vos usines transforment ${capacity} argiles au plus cette année` },
+    { label: 'Contrats', icon: <Doc size={18} />, a: need, b: 0, tip: `${need} briques à livrer${bricks ? ` (${bricks} déjà en stock)` : ''}` },
+  ]
+  const max = Math.max(1, ...rows.map(r => r.a + r.b))
+  return (
+    <div className="gauge">
+      {rows.map(r => (
+        <div className="gauge-row" key={r.label} title={r.tip}>
+          <span className="row" style={{ gap: 6 }}>{r.icon}{r.label}</span>
+          <div className="gauge-bar"><i style={{ width: `${(r.a / max) * 100}%` }} />{r.b > 0 && <i className="inc" style={{ width: `${(r.b / max) * 100}%` }} />}</div>
+          <b className="num">{r.a + r.b}</b>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** Cours de bourse des briqueteries : public, montré au bilan. */
+export function ShareChart({ pv }: { pv: PublicView }) {
+  const series = pv.teams.map(t => ({ name: t.name, color: t.color, values: [100, ...t.history.map(h => h.share ?? NaN)] }))
+  if (!pv.teams.some(t => t.history.some(h => h.share != null))) return null
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <div className="legend">{pv.teams.map(t => {
+        const last = t.history[t.history.length - 1]?.share
+        const prev = t.history[t.history.length - 2]?.share ?? 100
+        const up = last != null && last >= prev
+        return <span key={t.id}><i style={{ background: t.color }} />{t.name} <b className={up ? 'up' : 'down'}>{last != null ? `${fmt(last, 0)} ${up ? '▲' : '▼'}` : ''}</b></span>
+      })}</div>
+      <LineChart unit="pts" series={series} first="Départ" />
+    </div>
+  )
+}
+
+export function LineChart({ series, unit, height = 180, first }: { series: { name: string; color: string; values: number[] }[]; unit: string; height?: number; first?: string }) {
   const n = Math.max(1, ...series.map(s => s.values.length))
-  const all = series.flatMap(s => s.values)
+  const all = series.flatMap(s => s.values).filter(Number.isFinite)
   const max = Math.max(1, ...all), min = Math.min(0, ...all)
   const W = 600, H = height, P = 34
   const x = (i: number) => P + (n === 1 ? 0 : (i * (W - P * 2)) / (n - 1))
@@ -139,12 +246,12 @@ export function LineChart({ series, unit, height = 180 }: { series: { name: stri
   return (
     <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={`Évolution par année (${unit})`}>
       <line x1={P} x2={W - P} y1={y(0)} y2={y(0)} stroke="#e6dccb" />
-      {Array.from({ length: n }, (_, i) => <text key={i} x={x(i)} y={H - 6} fontSize="12" textAnchor="middle" fill="#6e6a66">{2027 + i}</text>)}
+      {Array.from({ length: n }, (_, i) => <text key={i} x={x(i)} y={H - 6} fontSize="12" textAnchor="middle" fill="#6e6a66">{first ? (i === 0 ? first : 2026 + i) : 2027 + i}</text>)}
       <text x={4} y={14} fontSize="12" fill="#6e6a66">{fmt(max, 0)} {unit}</text>
       {series.map(s => (
         <g key={s.name}>
-          <polyline fill="none" stroke={s.color} strokeWidth="3" strokeLinejoin="round" points={s.values.map((v, i) => `${x(i)},${y(v)}`).join(' ')} />
-          {s.values.map((v, i) => <circle key={i} cx={x(i)} cy={y(v)} r="4" fill={s.color} />)}
+          <polyline fill="none" stroke={s.color} strokeWidth="2.5" strokeLinejoin="round" points={s.values.map((v, i) => [x(i), y(v), v]).filter(p => Number.isFinite(p[2])).map(p => `${p[0]},${p[1]}`).join(' ')} />
+          {s.values.map((v, i) => Number.isFinite(v) && <circle key={i} cx={x(i)} cy={y(v)} r="4" fill={s.color} stroke="#fffdf8" strokeWidth="2"><title>{`${s.name} : ${fmt(v, 1)} ${unit}`}</title></circle>)}
         </g>
       ))}
     </svg>
@@ -163,12 +270,13 @@ export function Modal({ children, onClose }: { children: ReactNode; onClose: () 
   )
 }
 
-export function Stepper({ value, onChange, min = 0, max = 99, label }: { value: number; onChange: (n: number) => void; min?: number; max?: number; label: string }) {
+export function Stepper({ value, onChange, min = 0, max = 99, step = 1, label, format }: { value: number; onChange: (n: number) => void; min?: number; max?: number; step?: number; label: string; format?: (n: number) => string }) {
+  const r = (n: number) => Math.round(n * 100) / 100
   return (
     <span className="stepper" aria-label={label}>
-      <button type="button" onClick={() => onChange(Math.max(min, value - 1))} aria-label={`Moins (${label})`}>−</button>
-      <output>{value}</output>
-      <button type="button" onClick={() => onChange(Math.min(max, value + 1))} aria-label={`Plus (${label})`}>+</button>
+      <button type="button" disabled={value <= min + 1e-9} onClick={() => onChange(r(Math.max(min, value - step)))} aria-label={`Moins (${label})`}>−</button>
+      <output>{format ? format(value) : value}</output>
+      <button type="button" disabled={value >= max - 1e-9} onClick={() => onChange(r(Math.min(max, value + step)))} aria-label={`Plus (${label})`}>+</button>
     </span>
   )
 }

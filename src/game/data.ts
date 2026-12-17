@@ -9,8 +9,11 @@ export const PARAMS = {
   factoryCapacity: 4,
   co2PriceStart: 260, // €/t
   extraCardCost: 1,
-  redrawContractCost: 1, // repiocher un contrat
-  marketPrice: 7,
+  // Contrats : le 1er est gratuit, puis 1 k€, 2 k€, 3 k€… (retours du 17/12)
+  contractDrawStep: 1,
+  maxContractDraws: 5,
+  marketPrice: 5, // revente directe moins intéressante (retours du 17/12)
+  marketPriceHigh: 7, // événement « Demande en hausse »
   missingPenalty: 7,
   capPenaltyPerBrick: 2.5,
 }
@@ -78,22 +81,29 @@ export interface CardDef {
   reality: string
   needsTarget?: boolean
   needsQty?: number // quantité au choix (0..n)
+  until?: PhaseId // dernière phase de l'année où la carte a encore un effet
+  icon: string
 }
 
+// Les cartes se gardent en main et se jouent à tout moment, tant qu'elles ont un effet (`until`).
+// Chaque effet est écrit pour ne jamais être annulé par une réglementation ou un événement.
 export const PIOCHE: CardDef[] = [
-  { id: 'blueon', name: 'BlueOn', count: 3, kind: 'outil', axis: 'Achats', effect: "Achetez tout de suite jusqu'à 2 argiles à 1 t pour 3,5 k€ pièce, hors enchères.", reality: "Plateforme d'achat qui affiche l'ACV des produits", needsQty: 2 },
-  { id: 'ecosource', name: 'EcoSource', count: 2, kind: 'outil', axis: 'Achats', effect: 'Ce tour, le prix minimum des fournisseurs qui publient leur donnée baisse de 0,5 k€ pour vous, et vous êtes servi en premier à prix égal.', reality: 'Outil de sourcing responsable (effet à adapter au vrai outil)' },
-  { id: 'acv', name: 'Analyse de cycle de vie', count: 3, kind: 'outil', axis: 'Écoconception', effect: 'Ce tour, une de vos usines produit 4 briques avec 3 argiles.', reality: "L'ACV repère où réduire la matière" },
-  { id: 'rd', name: 'Équipe R&D', count: 1, kind: 'outil', axis: 'Écoconception', effect: "Payez 10 k€ : jusqu'à la fin, chaque usine produit 4 briques avec 3 argiles.", reality: "Un bureau d'études qui conçoit avec moins de matière" },
-  { id: 'reemploi', name: 'Réemploi', count: 3, kind: 'outil', axis: 'Économie circulaire', effect: 'Récupérez 2 argiles de réemploi (0,5 t chacune) issues de vos briques livrées.', reality: 'Filières de réemploi des matériaux' },
-  { id: 'cadre', name: 'Contrat-cadre', count: 2, kind: 'outil', axis: 'Vente', effect: 'Prenez en plus un contrat standard de 3 briques à 8 k€ la brique, à livrer ce tour.', reality: 'Accords-cadres avec les clients' },
-  { id: 'aide', name: 'Aide à la décarbonation', count: 2, kind: 'outil', axis: 'Production', effect: 'Votre prochaine usine électrique coûte 15 k€ de moins.', reality: "Aides publiques à la décarbonation de l'industrie" },
-  { id: 'veille', name: 'Veille réglementaire', count: 2, kind: 'outil', axis: 'Réglementation', effect: 'Regardez en secret la prochaine carte Réglementation.', reality: 'Anticiper coûte moins cher que subir' },
-  { id: 'fidele', name: 'Client fidèle', count: 2, kind: 'outil', axis: 'Vente', effect: 'Ce tour, +1 k€ par brique livrée sur un contrat à plafond carbone.', reality: 'Clients qui valorisent la performance carbone' },
-  { id: 'denonciation', name: 'Dénonciation de greenwashing', count: 2, kind: 'coup', axis: 'Coup bas', effect: 'La cible paie 3 k€ et ne touche pas le bonus « Client fidèle » ce tour.', reality: "Directive européenne contre l'écoblanchiment (2024)", needsTarget: true },
-  { id: 'enjolivee', name: 'Donnée enjolivée', count: 2, kind: 'coup', axis: 'Coup bas', effect: 'La cible ajoute 5 t sur la piste carbone.', reality: 'Une donnée fournisseur se vérifie', needsTarget: true },
-  { id: 'panne', name: "Panne d'usine", count: 2, kind: 'coup', axis: 'Coup bas', effect: 'Une usine de la cible ne produit que 2 briques ce tour.', reality: 'Un outil vieillissant coûte en disponibilité', needsTarget: true },
-  { id: 'rupture', name: 'Rupture logistique', count: 2, kind: 'coup', axis: 'Coup bas', effect: 'La cible perd 2 argiles de son stock.', reality: 'Diversifier ses approvisionnements', needsTarget: true },
+  { id: 'blueon', icon: '🛒', name: 'BlueOn', count: 3, kind: 'outil', axis: 'Achats', effect: "Achetez tout de suite jusqu'à 2 argiles à 1 t pour 3,5 k€ pièce, hors enchères.", reality: "Plateforme d'achat qui affiche l'ACV des produits", needsQty: 2 },
+  { id: 'ecosource', icon: '🔎', name: 'EcoSource', count: 2, kind: 'outil', axis: 'Achats', until: 'encheres', effect: 'Aux enchères de cette année : prix minimum −0,5 k€ chez les fournisseurs qui publient leur donnée, et vous passez devant à prix égal.', reality: 'Outil de sourcing responsable' },
+  { id: 'negociation', icon: '🤝', name: 'Négociation fournisseur', count: 2, kind: 'outil', axis: 'Achats', until: 'encheres', effect: 'Aux enchères de cette année, chaque argile obtenue vous coûte 0,5 k€ de moins (hors taxe frontière).', reality: 'Une négociation bien préparée' },
+  { id: 'donnee', icon: '📊', name: 'Donnée fournisseur obtenue', count: 2, kind: 'outil', axis: 'Achats', until: 'encheres', effect: "Aux enchères de cette année, l'argile des fournisseurs sans donnée publiée compte pour vous sa vraie valeur (3 t), même avec « Obligation de données produit », et ne déclenche pas le « Reporting ».", reality: 'Demander la FDES ou l’EPD à son fournisseur' },
+  { id: 'acv', icon: '♻️', name: 'Analyse de cycle de vie', count: 3, kind: 'outil', axis: 'Écoconception', until: 'production', effect: "Cette année, une de vos usines produit 1 brique de plus si elle transforme au moins 3 argiles.", reality: "L'ACV repère où réduire la matière" },
+  { id: 'rd', icon: '🧪', name: 'Équipe R&D', count: 1, kind: 'outil', axis: 'Écoconception', effect: "Payez 10 k€ : jusqu'à la fin, chaque usine qui transforme au moins 3 argiles produit 1 brique de plus.", reality: "Un bureau d'études qui conçoit avec moins de matière" },
+  { id: 'reemploi', icon: '🧱', name: 'Réemploi', count: 3, kind: 'outil', axis: 'Économie circulaire', effect: 'Récupérez 2 argiles de réemploi (0,5 t chacune).', reality: 'Filières de réemploi des matériaux' },
+  { id: 'audit', icon: '⚡', name: 'Audit énergétique', count: 2, kind: 'outil', axis: 'Production', until: 'usines', effect: "Cette année, le fonctionnement de vos usines coûte 2 k€ de moins (après tous les autres effets).", reality: 'Audit énergétique obligatoire des grandes entreprises' },
+  { id: 'cadre', icon: '📝', name: 'Contrat-cadre', count: 2, kind: 'outil', axis: 'Vente', until: 'livraison', effect: 'Ajoutez un contrat de 3 briques à 8 k€ la brique, sans plafond carbone, à livrer cette année.', reality: 'Accords-cadres avec les clients' },
+  { id: 'fidele', icon: '💚', name: 'Client fidèle', count: 2, kind: 'outil', axis: 'Vente', until: 'livraison', effect: 'Cette année, +1 k€ par brique livrée sur un contrat à plafond carbone.', reality: 'Clients qui valorisent la performance carbone' },
+  { id: 'aide', icon: '🏛️', name: 'Aide à la décarbonation', count: 2, kind: 'outil', axis: 'Production', effect: "Votre prochaine usine électrique coûte 15 k€ de moins (cumulable avec une subvention).", reality: "Aides publiques à la décarbonation de l'industrie" },
+  { id: 'veille', icon: '🔭', name: 'Veille réglementaire', count: 2, kind: 'outil', axis: 'Réglementation', effect: 'Regardez en secret la prochaine réglementation.', reality: 'Anticiper coûte moins cher que subir' },
+  { id: 'denonciation', icon: '📢', name: 'Dénonciation de greenwashing', count: 2, kind: 'coup', axis: 'Coup bas', effect: 'La cible paie 3 k€ et ne touche pas le bonus « Client fidèle » cette année.', reality: "Directive européenne contre l'écoblanchiment (2024)", needsTarget: true },
+  { id: 'enjolivee', icon: '🎭', name: 'Donnée enjolivée', count: 2, kind: 'coup', axis: 'Coup bas', effect: 'La cible ajoute 5 t à ses émissions.', reality: 'Une donnée fournisseur se vérifie', needsTarget: true },
+  { id: 'panne', icon: '🔧', name: "Panne d'usine", count: 2, kind: 'coup', axis: 'Coup bas', until: 'production', effect: "Cette année, une usine de la cible ne transforme que 2 argiles.", reality: 'Un outil vieillissant coûte en disponibilité', needsTarget: true },
+  { id: 'rupture', icon: '🚚', name: 'Rupture logistique', count: 2, kind: 'coup', axis: 'Coup bas', effect: "La cible perd 2 argiles de son stock, ou paie 2 k€ par argile qu'elle n'a pas.", reality: 'Diversifier ses approvisionnements', needsTarget: true },
 ]
 
 export interface RegDef { id: string; name: string; effect: string; reality: string }
@@ -117,12 +127,12 @@ export const EVENTS: EventDef[] = [
   { id: 'gaz', name: 'Flambée du gaz', nature: 'Malus, géopolitique', effect: 'Le fonctionnement des usines à gaz double ce tour.' },
   { id: 'tension', name: 'Tension géopolitique', nature: 'Malus, géopolitique', effect: 'Terra Import ne livre pas ce tour.' },
   { id: 'penurie', name: "Pénurie d'argile", nature: 'Malus', effect: 'Chaque fournisseur offre 1 argile de moins.' },
-  { id: 'canicule', name: 'Canicule', nature: 'Malus, climatique', effect: 'Chaque usine produit 3 briques au plus ce tour.' },
+  { id: 'canicule', name: 'Canicule', nature: 'Malus, climatique', effect: 'Chaque usine transforme 3 argiles au plus ce tour.' },
   { id: 'secheresse', name: 'Sécheresse', nature: 'Malus, climatique', effect: "La carrière locale n'offre que 2 argiles." },
   { id: 'nouveau', name: 'Nouveau fournisseur', nature: 'Bonus', effect: "Argile Verte s'installe : 3 argiles à 1 t, prix minimum 3 k€." },
   { id: 'salon', name: 'Salon professionnel', nature: 'Bonus', effect: 'Chaque équipe pioche une carte gratuite de plus.' },
   { id: 'subvention', name: "Subvention à l'électrification", nature: 'Bonus', effect: 'Une usine électrique achetée ce tour coûte 10 k€ de moins.' },
-  { id: 'demande', name: 'Demande en hausse', nature: 'Bonus', effect: 'Le marché achète les briques en trop 9 k€ au lieu de 7 k€.' },
+  { id: 'demande', name: 'Demande en hausse', nature: 'Bonus', effect: 'Le marché achète les briques 7 k€ au lieu de 5 k€.' },
 ]
 
 export type PhaseId =
@@ -151,33 +161,33 @@ export const PHASES: PhaseDef[] = [
     host: "L'outil tire une carte Événement (au tour 1, « Lancement de l'activité »). Elle ne vaut que pour ce tour.",
     team: 'Un événement climatique ou géopolitique touche tout le monde, pour ce tour seulement.' },
   { id: 'contrats', n: 3, name: 'Contrats', temps: "Appel d'offres", minutes: 2, decision: true,
-    say: '« Vous connaissez maintenant votre client. Choisissez vos usines en conséquence : vous n’avez pas encore acheté votre argile. Une livraison incomplète ou un plafond carbone dépassé vous coûteront cher. »',
-    host: "L'outil tire un contrat par équipe dans le paquet de l'année. Chaque équipe l'accepte, le refuse ou en repioche un autre pour 1 k€.",
-    team: 'Lisez votre contrat. Acceptez-le, refusez-le, ou repiochez-en un autre pour 1 k€ (une fois par an). Ce choix est définitif.' },
-  { id: 'usines', n: 4, name: 'Usines', temps: "Appel d'offres", minutes: 3, decision: true,
+    say: '« Voilà vos clients de l’année. Vous n’avez pas encore votre argile : une livraison ratée ou un plafond carbone dépassé coûte cher. »',
+    host: "Chaque équipe reçoit un contrat. Elle peut en piocher d'autres (1er gratuit, puis 1 k€, 2 k€…) et accepte ou refuse chacun.",
+    team: 'Acceptez ou refusez chaque contrat. Besoin de plus ? Piochez-en un autre.' },
+  { id: 'pioche', n: 4, name: 'Pioche', temps: "Appel d'offres", minutes: 2, decision: false,
+    say: "« Une carte offerte pour chacun, une de plus pour 1 k€. Gardez-les en main : elles se jouent quand vous voulez. »",
+    host: "L'outil donne une carte à chaque équipe. Une carte de plus coûte 1 k€, seulement pendant cette phase. Les cartes se jouent à tout moment de l'année.",
+    team: 'Une carte offerte, une de plus pour 1 k€. Vos cartes se jouent à tout moment.' },
+  { id: 'usines', n: 5, name: 'Usines', temps: "Appel d'offres", minutes: 3, decision: true,
     say: '« Chaque usine que vous gardez vous coûte et émet, qu’elle tourne ou non. Une usine à gaz pèse dans votre ratio carbone même si elle ne produit rien. »',
     host: "Les équipes achètent ou revendent leurs usines. À la fin de la phase, l'outil fait payer le fonctionnement et compte le CO2 de toutes les usines.",
-    team: 'Achetez ou revendez des usines. À la fin de la phase, chaque usine paie son fonctionnement et émet son CO2, même si elle ne produit rien.' },
-  { id: 'pioche', n: 5, name: 'Pioche', temps: "Appel d'offres", minutes: 2, decision: true,
-    say: '« Chaque équipe a pioché une carte. Vous pouvez en piocher une de plus pour 1 k€. »',
-    host: "L'outil donne une carte gratuite à chaque équipe. Les équipes peuvent en piocher une de plus et jouer leurs cartes.",
-    team: 'Une carte gratuite, une de plus pour 1 k€. Jouez vos outils ; un coup bas se joue sur une autre équipe.' },
+    team: 'Achetez ou revendez vos usines.' },
   { id: 'encheres', n: 6, name: 'Achats aux enchères', temps: 'Achats', minutes: 5, decision: true,
     say: '« L’entreprise qui achète est responsable des émissions de ce qu’elle achète. Un fournisseur qui ne publie pas sa donnée environnementale est compté au prix fort. »',
     host: "Les fournisseurs du tour sont révélés. Les équipes saisissent leurs offres secrètes. À la fin de la phase, l'outil sert les offres du prix le plus haut au plus bas.",
-    team: 'Pour chaque fournisseur, proposez un prix par argile et une quantité. Les offres sont secrètes ; les plus offrants sont servis en premier.' },
+    team: 'Offres secrètes. Le plus offrant est servi en premier ; à prix égal, le premier à valider.' },
   { id: 'production', n: 7, name: 'Production', temps: 'Production', minutes: 2, decision: true,
     say: '« Une usine qui tourne en dessous de sa capacité émet autant pour moins de briques : votre ratio monte. »',
-    host: "Les équipes choisissent combien d'argiles transformer. À la fin de la phase, l'outil calcule les briques et le ratio carbone du tour.",
-    team: "Choisissez combien d'argiles transformer. Chaque usine transforme jusqu'à 4 argiles en briques." },
+    host: "Les équipes choisissent combien d'argiles transformer. À la fin de la phase, l'outil calcule les briques et le ratio carbone.",
+    team: "Choisissez combien d'argiles transformer." },
   { id: 'livraison', n: 8, name: 'Livraison', temps: 'Livraison', minutes: 2, decision: true,
     say: '« Vous avez peut-être produit des briques très propres. Mais c’est l’entreprise entière qui doit tenir le plafond, pas seulement ces briques-là. »',
-    host: "Les équipes indiquent combien de briques en trop elles gardent. À la fin de la phase, l'outil règle les contrats puis vend le reste au marché.",
-    team: 'Votre contrat est réglé automatiquement. Choisissez combien de briques en trop vendre au marché ; les autres restent en stock.' },
+    host: "Chaque équipe livre ses contrats un par un et choisit combien de briques vendre au marché. À la fin de la phase, les contrats non livrés le sont d'office.",
+    team: 'Livrez vos contrats, puis vendez au marché si vous voulez.' },
   { id: 'bilan', n: 9, name: 'Bilan', temps: 'Livraison', minutes: 3, decision: false,
     say: '« Fin de l’année… » puis une question courte sur l’année écoulée.',
     host: "L'outil met à jour la piste carbone et les comptes. Posez la question du tour.",
-    team: "Regardez votre tableau de bord de l'année et répondez à la question de l'animateur." },
+    team: 'Fin de l’année. Jetez un œil à votre tableau de bord.' },
 ]
 
 export const BILAN_QUESTIONS = [

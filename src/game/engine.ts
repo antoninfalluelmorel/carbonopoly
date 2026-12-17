@@ -13,6 +13,7 @@ export interface ClayLot { supplier: string; name: string; qty: number; t: numbe
 export interface Contract {
   uid: string; kind: ClientKind; name: string; bricks: number; price: number
   cap: number | null; missing: number; extra?: boolean
+  status?: 'pending' | 'accepted' | 'delivered'
 }
 export interface Card { uid: string; id: string }
 export interface Offer { supplier: string; price: number; qty: number }
@@ -25,6 +26,7 @@ export interface RoundRecord {
   ratio: number | null; income: number; penalties: number; market: number
   // Ajoutés après la première version : absents des parties plus anciennes.
   flows?: Flows; co2By?: Co2By; clay?: number; bricksStock?: number; gaz?: number; elec?: number
+  share?: number // cours de bourse (public)
 }
 /** Mouvements de trésorerie de l'année, par poste (k€, signés : + recette, − dépense). */
 export const FLOW_KEYS = ['ventes', 'marche', 'argile', 'usines', 'fonctionnement', 'cartes', 'penalites', 'autres'] as const
@@ -45,14 +47,16 @@ export interface TeamState {
     acv: boolean; rd: boolean; fidele: boolean; ecosource: boolean; panne: boolean
     denonce: boolean; coupRecu: boolean; extraDraw: boolean; boughtNoData: boolean
     elecDiscount: number
+    audit?: boolean; nego?: boolean; donnee?: boolean
   }
   bids: Offer[]
   plan: {
-    contractDone: boolean; redrawn: boolean; factoriesDone: boolean
-    bidsDone: boolean; bidSeq: number; clay: number | null; keep: number | null
+    draws: number; factoriesDone: boolean
+    bidsDone: boolean; bidSeq: number; clay: number | null; sold: number | null
   }
   produced: number; ratio: number | null
   deliveries: Delivery[]
+  sentiment?: number // part d'aléatoire du cours de bourse
   year?: { flows: Flows; co2: Co2By }
   peek: string | null
   history: RoundRecord[]
@@ -132,30 +136,32 @@ export function factoryPrice(s: GameState, t: TeamState, type: FactoryType) {
   p -= t.flags.elecDiscount
   return Math.max(0, p)
 }
+/** Argiles que chaque usine peut transformer, et si elle produit 1 brique de plus (ACV, R&D). */
 export function factoryCaps(s: GameState, t: TeamState): { cap: number; bonus: boolean }[] {
   const base = s.event === 'canicule' ? 3 : PARAMS.factoryCapacity
   const caps = t.factories.map(() => ({ cap: base, bonus: t.flags.rd }))
-  if (t.flags.panne && caps.length) caps[0].cap = Math.min(caps[0].cap, 2)
+  if (t.flags.panne && caps.length) caps[caps.length - 1].cap = Math.min(caps[caps.length - 1].cap, 2)
   if (t.flags.acv && !t.flags.rd) {
-    const i = caps.findIndex(c => c.cap === PARAMS.factoryCapacity)
+    const i = caps.findIndex(c => c.cap >= 3)
     if (i >= 0) caps[i].bonus = true
   }
   return caps
 }
+/** Une usine « bonus » qui transforme au moins 3 argiles produit 1 brique de plus. */
+export const BONUS_MIN = 3
 /** Briques produites et argiles consommées pour `clay` argiles disponibles. */
 export function produce(s: GameState, t: TeamState, clay: number) {
   let left = clay, bricks = 0
-  const caps = factoryCaps(s, t).sort((a, b) => Number(b.bonus) - Number(a.bonus))
+  const caps = factoryCaps(s, t).sort((a, b) => Number(b.bonus) - Number(a.bonus) || b.cap - a.cap)
   for (const c of caps) {
     if (left <= 0) break
-    if (c.bonus && c.cap === 4 && left >= 3) { bricks += 4; left -= 3; continue }
     const n = Math.min(c.cap, left)
-    bricks += n; left -= n
+    bricks += n + (c.bonus && n >= BONUS_MIN ? 1 : 0); left -= n
   }
   return { bricks, used: clay - left }
 }
 export function maxClayUseful(s: GameState, t: TeamState) {
-  return factoryCaps(s, t).reduce((a, c) => a + (c.bonus && c.cap === 4 ? 3 : c.cap), 0)
+  return factoryCaps(s, t).reduce((a, c) => a + c.cap, 0)
 }
 export const clayCount = (t: TeamState) => t.clay.reduce((a, l) => a + l.qty, 0)
 export const factoryValue = (t: TeamState) => t.factories.reduce((a, f) => a + FACTORIES[f.type].price, 0)
@@ -212,8 +218,8 @@ export function newGame(teams: TeamSeed[], rnd: () => number = Math.random): Gam
       id: t.id, name: t.name, color: t.color, seat: t.seat, players: t.players,
       cash: PARAMS.startCash, factories: [{ id: uid(s, 'f'), type: 'gaz' }], clay: [], bricks: 0,
       co2Round: 0, co2Total: 0, co2Extra: 0, contracts: [], hand: [],
-      flags: { acv: false, rd: false, fidele: false, ecosource: false, panne: false, denonce: false, coupRecu: false, extraDraw: false, boughtNoData: false, elecDiscount: 0 },
-      bids: [], plan: { contractDone: false, redrawn: false, factoriesDone: false, bidsDone: false, bidSeq: 0, clay: null, keep: null }, produced: 0, ratio: null,
+      flags: { acv: false, rd: false, fidele: false, ecosource: false, panne: false, denonce: false, coupRecu: false, extraDraw: false, boughtNoData: false, elecDiscount: 0, audit: false, nego: false, donnee: false },
+      bids: [], plan: { draws: 0, factoriesDone: false, bidsDone: false, bidSeq: 0, clay: null, sold: null }, produced: 0, ratio: null,
       deliveries: [], peek: null, history: [], messages: [],
     }
   }
@@ -229,10 +235,10 @@ function startRound(s: GameState) {
   s.auction = null
   s.regDrawn = null
   for (const t of Object.values(s.teams)) {
-    t.flags = { ...t.flags, acv: false, fidele: false, ecosource: false, panne: false, denonce: false, coupRecu: false, extraDraw: false, boughtNoData: false }
+    t.flags = { ...t.flags, acv: false, fidele: false, ecosource: false, panne: false, denonce: false, coupRecu: false, extraDraw: false, boughtNoData: false, audit: false, nego: false, donnee: false }
     t.year = { flows: emptyFlows(), co2: emptyCo2() }
     t.co2Round = 0; t.contracts = []; t.bids = []; t.produced = 0; t.ratio = null; t.deliveries = []
-    t.plan = { contractDone: false, redrawn: false, factoriesDone: false, bidsDone: false, bidSeq: 0, clay: null, keep: null }
+    t.plan = { draws: 0, factoriesDone: false, bidsDone: false, bidSeq: 0, clay: null, sold: null }
   }
 }
 
@@ -271,6 +277,7 @@ function enterPhase(s: GameState) {
     for (const tid of s.order) {
       const c = drawContract(s)
       s.teams[tid].contracts.push(c)
+      s.teams[tid].plan.draws = 1
       log(s, `${s.teams[tid].name} tire : ${c.name}, ${c.bricks} briques à ${k(c.price)}${c.cap ? `, plafond ${c.cap} t/brique` : ''}.`)
     }
   }
@@ -300,7 +307,7 @@ function drawContract(s: GameState): Contract {
     const d = CLIENTS.bas
     c = { ...c, kind: 'bas', name: d.name, price: d.price, cap: d.cap, missing: d.missing }
   }
-  return c
+  return { ...c, uid: c.uid || uid(s, 'c'), status: 'pending' }
 }
 
 function draw(s: GameState, t: TeamState) {
@@ -329,11 +336,17 @@ function exitPhase(s: GameState) {
         log(s, `${t.name} doit revendre une ${FACTORIES[f.type].name.toLowerCase()}.`)
       }
       const co2 = t.factories.reduce((a, f) => a + FACTORIES[f.type].co2, 0)
+      if (t.flags.audit) cost = Math.max(0, cost - 2)
       book(t, 'fonctionnement', -cost)
       emit(t, 'usines', co2)
       tell(t, `Fonctionnement des usines : −${k(cost)}, +${co2} t de CO2.`)
     }
     log(s, 'Fonctionnement et CO2 des usines comptés.')
+  }
+  if (id === 'contrats') {
+    for (const t of Object.values(s.teams)) {
+      for (const c of t.contracts) if (c.status === 'pending') c.status = 'accepted'
+    }
   }
   if (id === 'encheres') resolveAuction(s)
   if (id === 'production') {
@@ -383,51 +396,65 @@ function resolveAuction(s: GameState) {
       stock -= served
       lines.push({ team: tid, supplier: sup.id, price: o.price, asked: o.qty, served })
       if (!served) continue
-      book(t, 'argile', -served * unit)
-      t.clay.push({ supplier: sup.id, name: sup.name, qty: served, t: sup.t })
-      emit(t, 'argile', served * sup.t)
-      if (!sup.data) t.flags.boughtNoData = true
-      tell(t, `${sup.name} : ${served} argile(s) à ${k(unit)}, +${round2(served * sup.t)} t.`, 'ok')
+      const paid = served * (unit - (t.flags.nego ? 0.5 : 0))
+      book(t, 'argile', -paid)
+      // « Donnée fournisseur obtenue » : l'argile sans donnée compte sa vraie valeur pour cette équipe.
+      const real = !sup.data && t.flags.donnee ? ([...SUPPLIERS, BONUS_SUPPLIER].find(d => d.id === sup.id)?.realT ?? sup.t) : sup.t
+      t.clay.push({ supplier: sup.id, name: sup.name, qty: served, t: real })
+      emit(t, 'argile', served * real)
+      if (!sup.data && !t.flags.donnee) t.flags.boughtNoData = true
+      tell(t, `${sup.name} : ${served} argile(s), −${k(paid)}, +${round2(served * real)} t.`, 'ok')
     }
   }
   s.auction = lines
   log(s, 'Enchères résolues.')
 }
 
+export const marketPrice = (s: GameState) => (s.event === 'demande' ? PARAMS.marketPriceHigh : PARAMS.marketPrice)
+
+/** Livre un contrat accepté avec les briques en stock (contrat à plafond : il faut tenir le ratio de l'année). */
+function deliverContract(t: TeamState, c: Contract) {
+  c.status = 'delivered'
+  if (c.cap != null && (t.ratio == null || t.ratio > c.cap)) {
+    const pen = c.bricks * PARAMS.capPenaltyPerBrick
+    book(t, 'penalites', -pen)
+    t.deliveries.push({ contract: c.uid, name: c.name, status: 'plafond dépassé', delivered: 0, income: 0, penalty: pen, bonus: 0 })
+    tell(t, `${c.name} : plafond carbone dépassé (ratio ${t.ratio ?? '—'} > ${c.cap}). Pas payé, pénalité ${k(pen)}.`, 'err')
+    return
+  }
+  const d = Math.min(c.bricks, t.bricks)
+  t.bricks -= d
+  const income = d * c.price
+  const bonus = c.cap != null && t.flags.fidele && !t.flags.denonce ? d : 0
+  const pen = (c.bricks - d) * c.missing
+  book(t, 'ventes', income + bonus)
+  if (pen) book(t, 'penalites', -pen)
+  t.deliveries.push({ contract: c.uid, name: c.name, status: d === c.bricks ? 'livré' : 'incomplet', delivered: d, income, penalty: pen, bonus })
+  tell(t, `${c.name} : ${d}/${c.bricks} briques livrées, +${k(income + bonus)}${pen ? `, pénalité ${k(pen)}` : ''}.`, pen ? 'err' : 'ok')
+}
+
+/** Fin de la livraison : les contrats oubliés sont livrés d'office (plafonds carbone d'abord). */
 function deliver(s: GameState) {
-  const market = s.event === 'demande' ? 9 : PARAMS.marketPrice
   for (const tid of s.order) {
     const t = s.teams[tid]
-    const list = [...t.contracts].sort((a, b) => Number(b.cap != null) - Number(a.cap != null))
-    t.deliveries = []
-    for (const c of list) {
-      if (c.cap != null && (t.ratio == null || t.ratio > c.cap)) {
-        const pen = c.bricks * PARAMS.capPenaltyPerBrick
-        book(t, 'penalites', -pen)
-        t.deliveries.push({ contract: c.uid, name: c.name, status: 'plafond dépassé', delivered: 0, income: 0, penalty: pen, bonus: 0 })
-        tell(t, `${c.name} : plafond carbone dépassé (ratio ${t.ratio ?? '—'} > ${c.cap}). Contrat non payé, pénalité ${k(pen)}.`, 'err')
-        continue
-      }
-      const d = Math.min(c.bricks, t.bricks)
-      t.bricks -= d
-      const income = d * c.price
-      const bonus = c.cap != null && t.flags.fidele && !t.flags.denonce ? d : 0
-      const pen = (c.bricks - d) * c.missing
-      book(t, 'ventes', income + bonus)
-      if (pen) book(t, 'penalites', -pen)
-      t.deliveries.push({ contract: c.uid, name: c.name, status: d === c.bricks ? 'livré' : 'incomplet', delivered: d, income, penalty: pen, bonus })
-      tell(t, `${c.name} : ${d}/${c.bricks} briques livrées, +${k(income + bonus)}${pen ? `, pénalité ${k(pen)}` : ''}.`, pen ? 'err' : 'ok')
-    }
-    const keep = Math.min(t.plan.keep ?? 0, t.bricks)
-    const sold = t.bricks - keep
-    if (sold > 0) {
-      book(t, 'marche', sold * market)
-      tell(t, `Marché : ${sold} brique(s) vendue(s) à ${k(market)}.`, 'ok')
-    }
-    t.bricks = keep
-    ;(t as TeamState & { _market?: number })._market = sold * market
+    const left = t.contracts.filter(c => c.status !== 'delivered').sort((a, b) => Number(b.cap != null) - Number(a.cap != null))
+    for (const c of left) deliverContract(t, c)
+    settleNegative(s, t)
   }
   log(s, 'Livraisons réglées.')
+}
+
+/**
+ * Cours de bourse affiché à tous au bilan : la valeur de l'entreprise (score) corrigée de ses émissions
+ * de l'année projetées sur les années restantes, plus une part d'humeur du marché qui se prolonge
+ * d'une année sur l'autre. Le calcul n'est pas montré aux joueurs.
+ */
+function shareValue(s: GameState, t: TeamState) {
+  const left = PARAMS.rounds - s.round
+  const fund = score(s, t).total - 0.5 * left * (t.co2Round + t.co2Extra) * (s.co2Price / 1000)
+  const base = PARAMS.startCash + FACTORIES.gaz.price / 2
+  t.sentiment = round2(0.5 * (t.sentiment ?? 0) + (Math.random() - 0.5) * 0.24)
+  return round2(Math.max(5, (100 * fund / base) * (1 + t.sentiment)))
 }
 
 function closeYear(s: GameState) {
@@ -441,16 +468,15 @@ function closeYear(s: GameState) {
     }
     settleNegative(s, t)
     t.co2Total = round2(t.co2Total + t.co2Round + t.co2Extra)
-    const ext = t as TeamState & { _market?: number }
     t.history.push({
       round: s.round, cash: t.cash, co2Round: round2(t.co2Round + t.co2Extra), co2Total: t.co2Total, bricks: t.produced, ratio: t.ratio,
       income: t.deliveries.reduce((a, d) => a + d.income + d.bonus, 0),
-      penalties: t.deliveries.reduce((a, d) => a + d.penalty, 0), market: ext._market ?? 0,
+      penalties: t.deliveries.reduce((a, d) => a + d.penalty, 0), market: t.year?.flows.marche ?? 0,
       flows: t.year?.flows ?? emptyFlows(), co2By: t.year?.co2 ?? emptyCo2(),
       clay: clayCount(t), bricksStock: t.bricks,
       gaz: t.factories.filter(f => f.type === 'gaz').length, elec: t.factories.filter(f => f.type === 'elec').length,
+      share: shareValue(s, t),
     })
-    delete ext._market
     t.co2Extra = 0
   }
   log(s, `Bilan de l'année ${yearOf(s.round)}.`)
@@ -491,14 +517,15 @@ export function nextPhase(prev: GameState): GameState {
 // ---------- décisions des équipes ----------
 
 export type Action =
-  | { type: 'contract'; choice: 'accept' | 'redraw' | 'refuse' }
+  | { type: 'contract'; choice: 'accept' | 'refuse' | 'draw' | 'redraw'; uid?: string }
   | { type: 'adjust'; team: string; cash: number; co2: number; note: string }
   | { type: 'factories'; buyGaz: number; buyElec: number; sell: string[] }
   | { type: 'extra_card' }
   | { type: 'play_card'; card: string; target?: string; qty?: number }
   | { type: 'bids'; offers: Offer[] }
   | { type: 'production'; clay: number }
-  | { type: 'delivery'; keep: number }
+  | { type: 'deliver'; uid: string }
+  | { type: 'sell'; qty: number }
 
 export type ActionResult = { ok: true; state: GameState; msg: string } | { ok: false; msg: string }
 
@@ -506,6 +533,26 @@ const fail = (msg: string): ActionResult => ({ ok: false, msg })
 const num = (x: unknown, min = 0, max = 1e6) => {
   const n = Number(x)
   return Number.isFinite(n) && n >= min && n <= max ? n : NaN
+}
+
+/** Prix du prochain contrat pioché : le premier est offert, puis 1 k€, 2 k€… */
+export const contractDrawCost = (t: TeamState) => Math.max(0, t.plan.draws) * PARAMS.contractDrawStep
+
+/** Pourquoi une carte ne peut pas être jouée maintenant (null si elle peut l'être). */
+export function cardBlocked(s: GameState, t: TeamState, id: string): string | null {
+  if (s.finished) return 'La partie est terminée.'
+  const def = cardDef(id)
+  const now = s.phase
+  if (def.until && now > PHASES.findIndex(p => p.id === def.until)) return `À jouer avant la fin de la phase ${PHASES.find(p => p.id === def.until)!.name}.`
+  if (id === 'rd' && t.flags.rd) return 'Votre équipe R&D est déjà en place.'
+  if (id === 'rd' && t.cash < 10) return 'Il faut 10 k€.'
+  if (id === 'veille' && !s.decks.reg.length) return 'Plus aucune réglementation à venir.'
+  if (id === 'blueon' && t.cash < 3.5) return 'Il faut au moins 3,5 k€.'
+  if (def.kind === 'outil' && id !== 'blueon' && id !== 'reemploi' && id !== 'cadre' && id !== 'aide' && id !== 'veille' && id !== 'rd') {
+    const flag = { ecosource: 'ecosource', negociation: 'nego', donnee: 'donnee', audit: 'audit', acv: 'acv', fidele: 'fidele' }[id] as keyof TeamState['flags'] | undefined
+    if (flag && t.flags[flag]) return 'Déjà active cette année.'
+  }
+  return null
 }
 
 export function applyAction(prev: GameState, teamId: string, a: Action): ActionResult {
@@ -519,31 +566,31 @@ export function applyAction(prev: GameState, teamId: string, a: Action): ActionR
   switch (a?.type) {
     case 'contract': {
       const e = need('contrats'); if (e) return e
-      if (t.plan.contractDone) return fail('Votre choix de contrat est déjà validé.')
-      const c = t.contracts.find(x => !x.extra)
-      if (!c) return fail('Aucun contrat à décider.')
+      if (a.choice === 'draw' || a.choice === 'redraw') {
+        const cost = contractDrawCost(t)
+        if (t.plan.draws >= PARAMS.maxContractDraws) return fail(`${PARAMS.maxContractDraws} contrats piochés au plus par an.`)
+        if (t.cash < cost) return fail('Trésorerie insuffisante.')
+        if (cost) book(t, 'cartes', -cost)
+        t.plan.draws++
+        const n = drawContract(s)
+        t.contracts.push(n)
+        tell(t, `Nouveau contrat : ${n.name}, ${n.bricks} briques${cost ? ` (−${k(cost)})` : ''}.`, 'ok')
+        log(s, `${t.name} pioche un contrat de plus : ${n.name}, ${n.bricks} briques.`)
+        return { ok: true, state: s, msg: 'Contrat pioché' }
+      }
+      const c = t.contracts.find(x => x.uid === a.uid) ?? (a.uid ? undefined : t.contracts.find(x => x.status === 'pending'))
+      if (!c) return fail('Contrat introuvable.')
+      if (c.status !== 'pending') return fail('Ce contrat est déjà décidé.')
       if (a.choice === 'accept') {
-        t.plan.contractDone = true
+        c.status = 'accepted'
         tell(t, `Contrat accepté : ${c.name}, ${c.bricks} briques.`, 'ok')
         return { ok: true, state: s, msg: 'Contrat accepté' }
       }
       if (a.choice === 'refuse') {
         t.contracts = t.contracts.filter(x => x.uid !== c.uid)
-        t.plan.contractDone = true
-        tell(t, 'Contrat refusé : pas de client cette année, vos briques iront au marché.', 'ok')
-        log(s, `${t.name} refuse son contrat.`)
+        tell(t, `Contrat refusé : ${c.name}.`, 'ok')
+        log(s, `${t.name} refuse un contrat (${c.name}).`)
         return { ok: true, state: s, msg: 'Contrat refusé' }
-      }
-      if (a.choice === 'redraw') {
-        if (t.plan.redrawn) return fail('Vous avez déjà repioché un contrat cette année.')
-        if (t.cash < PARAMS.redrawContractCost) return fail('Trésorerie insuffisante.')
-        book(t, 'cartes', -PARAMS.redrawContractCost)
-        t.plan.redrawn = true
-        const n = drawContract(s)
-        t.contracts = t.contracts.map(x => (x.uid === c.uid ? n : x))
-        tell(t, `Nouveau contrat : ${n.name}, ${n.bricks} briques à ${k(n.price)}${n.cap != null ? `, plafond ${n.cap} t/brique` : ''}. Acceptez-le ou refusez-le.`, 'ok')
-        log(s, `${t.name} repioche un contrat : ${n.name}, ${n.bricks} briques.`)
-        return { ok: true, state: s, msg: 'Contrat repioché' }
       }
       return fail('Choix invalide')
     }
@@ -588,10 +635,11 @@ export function applyAction(prev: GameState, teamId: string, a: Action): ActionR
       return { ok: true, state: s, msg: 'Carte piochée' }
     }
     case 'play_card': {
-      const e = need('pioche'); if (e) return e
       const i = t.hand.findIndex(c => c.uid === a.card)
       if (i < 0) return fail('Carte introuvable.')
       const card = t.hand[i], def = cardDef(card.id)
+      const why = cardBlocked(s, t, card.id)
+      if (why) return fail(why)
       let target: TeamState | undefined
       if (def.needsTarget) {
         target = a.target ? s.teams[a.target] : undefined
@@ -607,20 +655,28 @@ export function applyAction(prev: GameState, teamId: string, a: Action): ActionR
           break
         }
         case 'ecosource': t.flags.ecosource = true; break
+        case 'negociation': t.flags.nego = true; break
+        case 'donnee': t.flags.donnee = true; break
+        case 'audit': t.flags.audit = true; break
         case 'acv': t.flags.acv = true; break
         case 'rd':
           if (t.flags.rd) return fail('Votre équipe R&D est déjà en place.')
           if (t.cash < 10) return fail('Trésorerie insuffisante (10 k€).')
           book(t, 'cartes', -10); t.flags.rd = true; break
         case 'reemploi': t.clay.push({ supplier: 'reemploi', name: 'Réemploi', qty: 2, t: 0.5 }); emit(t, 'argile', 1); break
-        case 'cadre': t.contracts.push({ uid: uid(s, 'c'), kind: 'standard', name: 'Contrat-cadre', bricks: 3, price: 8, cap: null, missing: PARAMS.missingPenalty, extra: true }); break
+        case 'cadre': t.contracts.push({ uid: uid(s, 'c'), kind: 'standard', name: 'Contrat-cadre', bricks: 3, price: 8, cap: null, missing: PARAMS.missingPenalty, extra: true, status: 'accepted' }); break
         case 'aide': t.flags.elecDiscount += 15; break
         case 'veille': t.peek = s.decks.reg[0] ?? null; break
         case 'fidele': t.flags.fidele = true; break
         case 'denonciation': book(target!, 'penalites', -3); target!.flags.denonce = true; settleNegative(s, target!); break
         case 'enjolivee': emit(target!, 'cartes', 5, true); break
         case 'panne': target!.flags.panne = true; break
-        case 'rupture': consumeClay(target!, 2); break
+        case 'rupture': {
+          const have = Math.min(2, clayCount(target!))
+          consumeClay(target!, have)
+          if (have < 2) { book(target!, 'penalites', -2 * (2 - have)); settleNegative(s, target!) }
+          break
+        }
       }
       if (target) {
         target.flags.coupRecu = true
@@ -669,14 +725,27 @@ export function applyAction(prev: GameState, teamId: string, a: Action): ActionR
       tell(t, `Plan de production : ${p.used} argiles → ${p.bricks} briques.`, 'ok')
       return { ok: true, state: s, msg: 'Plan enregistré' }
     }
-    case 'delivery': {
+    case 'deliver': {
       const e = need('livraison'); if (e) return e
-      if (t.plan.keep != null) return fail('Votre livraison est déjà validée.')
-      const n = num(a.keep, 0, 100)
-      if (!Number.isInteger(n)) return fail('Quantité invalide')
-      t.plan.keep = n
-      tell(t, n ? `Vous garderez ${n} brique(s) en stock.` : 'Toutes les briques en trop iront au marché.', 'ok')
-      return { ok: true, state: s, msg: 'Choix enregistré' }
+      const c = t.contracts.find(x => x.uid === a.uid)
+      if (!c) return fail('Contrat introuvable.')
+      if (c.status === 'delivered') return fail('Ce contrat est déjà livré.')
+      deliverContract(t, c)
+      settleNegative(s, t)
+      return { ok: true, state: s, msg: 'Contrat livré' }
+    }
+    case 'sell': {
+      const e = need('livraison'); if (e) return e
+      if (t.plan.sold != null) return fail('Votre vente au marché est déjà faite.')
+      const n = num(a.qty, 0, 100)
+      if (!Number.isInteger(n) || n > t.bricks) return fail('Quantité invalide')
+      t.plan.sold = n
+      if (n) {
+        t.bricks -= n
+        book(t, 'marche', n * marketPrice(s))
+        tell(t, `Marché : ${n} brique(s) vendue(s) à ${k(marketPrice(s))}.`, 'ok')
+      }
+      return { ok: true, state: s, msg: 'Vente faite' }
     }
     default:
       return fail('Action inconnue')
@@ -699,11 +768,11 @@ export function adjust(prev: GameState, teamId: string, cash: number, co2: numbe
 /** A-t-elle pris sa décision pour la phase en cours ? */
 export function isReady(s: GameState, t: TeamState): boolean {
   switch (phaseOf(s).id) {
-    case 'contrats': return t.plan.contractDone
+    case 'contrats': return t.contracts.length > 0 && !t.contracts.some(c => c.status === 'pending')
     case 'usines': return t.plan.factoriesDone
     case 'encheres': return t.plan.bidsDone
     case 'production': return t.plan.clay != null
-    case 'livraison': return t.plan.keep != null
+    case 'livraison': return t.plan.sold != null && !t.contracts.some(c => c.status !== 'delivered')
     default: return true
   }
 }
@@ -727,7 +796,7 @@ export function publicView(s: GameState) {
         co2Total: t.co2Total, co2Round: round2(t.co2Round + t.co2Extra),
         // Contrats, trésorerie, livraisons et ratios restent confidentiels (écran projeté).
         ready: isReady(s, t),
-        history: t.history.map(h => ({ round: h.round, co2Total: h.co2Total, co2Round: h.co2Round })),
+        history: t.history.map(h => ({ round: h.round, co2Total: h.co2Total, co2Round: h.co2Round, share: h.share })),
         handSize: t.hand.length,
         score: s.finished ? score(s, t) : null,
         cashHistory: s.finished ? t.history.map(h => h.cash) : null,
@@ -746,12 +815,17 @@ export function teamView(s: GameState, id: string) {
       gaz: factoryPrice(s, t, 'gaz'), elec: factoryPrice(s, t, 'elec'),
       elecFull: factoryPrice(s, { ...t, flags: { ...t.flags, elecDiscount: 0 } }, 'elec'),
       runGaz: runCost(s, 'gaz'), runElec: runCost(s, 'elec'),
-      market: s.event === 'demande' ? 9 : PARAMS.marketPrice,
+      market: marketPrice(s),
+      nextContract: contractDrawCost(t),
     },
     capacity: maxClayUseful(s, t),
     clay: clayCount(t),
     minPrices: sup,
     score: score(s, t),
+    // Résultats d'enchères de l'équipe seulement (ceux des autres restent secrets).
+    myAuction: (s.auction ?? []).filter(l => l.team === id).map(l => ({ ...l, name: s.suppliers.find(x => x.id === l.supplier)?.name ?? l.supplier })),
+    cardsBlocked: Object.fromEntries(t.hand.map(c => [c.uid, cardBlocked(s, t, c.id)])),
+    regsLeft: s.decks.reg.length,
   }
 }
 export type TeamView = ReturnType<typeof teamView>

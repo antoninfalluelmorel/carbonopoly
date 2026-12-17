@@ -9,9 +9,10 @@ import {
 } from '../game/engine'
 import type { Action, GameState, PublicView } from '../game/engine'
 import {
-  Co2Track, EndCharts, EventCard, Factories, Header, Modal, PhaseTrack, Ranking, RegCard, Timer, fmt, keur, tonnes,
+  Co2Track, EndCharts, EventCard, Factories, Header, Modal, PhaseSplash, PhaseTrack, Ranking, RegCard, ShareChart, Timer, fmt, keur, tonnes,
 } from './common'
 import { PHASES, regLabel } from './labels'
+import { Clay, Cloud } from './icons'
 
 interface Pending { id: number; team_id: string; payload: Action; from_host?: boolean }
 
@@ -19,7 +20,11 @@ export default function Host({ gameId }: { gameId: string }) {
   const sess = useMemo(() => hostSession(gameId), [gameId])
   const [game, setGame] = useState<GameRow | null>(null)
   const [teams, setTeams] = useState<TeamRow[]>([])
-  const [state, setState] = useState<GameState | null>(null)
+  const [state, setStateRaw] = useState<GameState | null>(null)
+  // L'état le plus récent, lu par les actions de l'animateur (évite d'avancer sur un état périmé
+  // et de perdre une décision d'équipe arrivée juste avant le clic).
+  const cur = useRef<GameState | null>(null)
+  const setState = useCallback((s: GameState | null) => { cur.current = s; setStateRaw(s) }, [])
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const [confirm, setConfirm] = useState<string[] | null>(null)
@@ -42,7 +47,7 @@ export default function Host({ gameId }: { gameId: string }) {
     })
     setState(s)
     chan.current?.send('state')
-  }, [gameId, token])
+  }, [gameId, token, setState])
 
   // Charge l'état et traite les décisions envoyées par les équipes.
   const sync = useCallback(() => run(async () => {
@@ -77,7 +82,7 @@ export default function Host({ gameId }: { gameId: string }) {
       setState(s)
     }
     setErr('')
-  }), [gameId, token, run, persist])
+  }), [gameId, token, run, persist, setState])
 
   useEffect(() => {
     if (!sess) return
@@ -101,21 +106,26 @@ export default function Host({ gameId }: { gameId: string }) {
     } finally { setBusy(false) }
   })
 
-  const advance = () => run(async () => {
-    if (!state) return
-    setBusy(true)
-    try {
-      undo.current.push(state)
-      if (undo.current.length > 20) undo.current.shift()
-      await persist(nextPhase(state))
-    } finally { setBusy(false); setConfirm(null) }
-  })
+  const advance = async () => {
+    await sync()
+    await run(async () => {
+      const s = cur.current
+      if (!s) return
+      setBusy(true)
+      try {
+        undo.current.push(s)
+        if (undo.current.length > 20) undo.current.shift()
+        await persist(nextPhase(s))
+      } finally { setBusy(false); setConfirm(null) }
+    })
+  }
 
   const askAdvance = async () => {
     await sync()
-    if (!state) return
-    const ph = phaseOf(state)
-    const late = ph.decision && ph.id !== 'pioche' ? state.teamIds.filter(id => !isReady(state, state.teams[id])).map(id => state.teams[id].name) : []
+    const s = cur.current
+    if (!s) return
+    const ph = phaseOf(s)
+    const late = ph.decision ? s.teamIds.filter(id => !isReady(s, s.teams[id])).map(id => s.teams[id].name) : []
     if (late.length) setConfirm(late); else advance()
   }
 
@@ -139,6 +149,7 @@ export default function Host({ gameId }: { gameId: string }) {
         <span className="pill">{game.name}</span>
         <a className="btn small ghost" href={`#/animer/${gameId}/coulisses`} target="_blank" rel="noopener">Onglet confidentiel ↗</a>
       </Header>
+      <PhaseSplash round={state.round} phase={state.phase} year={pv.year} />
       <main className="wrap">
         {state.finished ? (
           <section className="stack" style={{ paddingBlock: 24 }}>
@@ -146,6 +157,7 @@ export default function Host({ gameId }: { gameId: string }) {
             <p className="say">« Regardez le classement à la seule trésorerie, puis le classement une fois le carbone compté. L’équipe la plus riche est-elle aussi la gagnante ? Ce que vous transmettez à la génération suivante, c’est aussi votre empreinte carbone. »</p>
             <Ranking pv={pv} />
             <EndCharts pv={pv} />
+            <div className="card stack"><h3 style={{ margin: 0 }}>Cours de bourse</h3><ShareChart pv={pv} /></div>
             <Debrief />
             <div className="row"><button className="btn ghost" onClick={back} disabled={!undo.current.length}>Annuler la fin de partie</button></div>
           </section>
@@ -178,7 +190,7 @@ export default function Host({ gameId }: { gameId: string }) {
                   <div className="tcard" key={t.id} style={{ ['--c' as string]: t.color }}>
                     <div className="row between">
                       <h4>{t.name}</h4>
-                      {ph.decision && ph.id !== 'pioche' && <span className={`pill ${t.ready ? 'ok' : 'wait'}`}>{t.ready ? 'Validé' : 'En attente'}</span>}
+                      {ph.decision && <span className={`status ${t.ready ? 'ok' : 'wait'}`}>{t.ready ? 'Décision envoyée' : 'En attente de décision'}</span>}
                     </div>
                     <Factories gaz={t.gaz} elec={t.elec} />
                     <dl className="kv">
@@ -191,7 +203,7 @@ export default function Host({ gameId }: { gameId: string }) {
             </section>
             <aside className="stack">
               <div className="card stack">
-                <h3>Piste carbone</h3>
+                <h3 className="row" style={{ gap: 6 }}><Cloud size={24} /> Suivi des émissions</h3>
                 <Co2Track pv={pv} />
                 <p style={{ margin: 0 }}>Prix du CO2 : <b>{state.co2Price} €/t</b></p>
               </div>
@@ -217,11 +229,11 @@ export default function Host({ gameId }: { gameId: string }) {
 
 function defaultText(id: string) {
   switch (id) {
-    case 'contrats': return 'le contrat tiré est accepté.'
+    case 'contrats': return 'les contrats pas encore décidés sont acceptés.'
     case 'usines': return 'les usines restent les mêmes.'
     case 'encheres': return "aucune argile achetée aux enchères."
     case 'production': return 'toutes les argiles utiles sont transformées.'
-    case 'livraison': return 'toutes les briques en trop sont vendues au marché.'
+    case 'livraison': return "les contrats sont livrés d'office et les briques restantes gardées en stock."
     default: return 'aucun changement.'
   }
 }
@@ -235,11 +247,11 @@ function PhaseDetail({ s, pv }: { s: GameState; pv: PublicView }) {
     case 'evenement':
       return <div className="drawn"><EventCard id={s.event} /></div>
     case 'contrats':
-      return <p className="note">Chaque équipe a reçu son contrat sur son écran. Elle peut l'accepter, le refuser ou en repiocher un autre pour 1 k€, une fois par an. Les contrats restent confidentiels.</p>
+      return <p className="note">Chaque équipe voit ses contrats sur son écran : accepter, refuser, ou en piocher d'autres (gratuit, puis 1 k€, 2 k€…). Ils restent confidentiels.</p>
     case 'usines':
       return <p className="note">Usine à gaz : {keur(FACTORIES.gaz.price)}, fonctionnement {keur(s.event === 'gaz' ? 2 * (FACTORIES.gaz.run + (s.regulations.includes('quotas') ? 2 : 0)) : FACTORIES.gaz.run + (s.regulations.includes('quotas') ? 2 : 0))}/an, {FACTORIES.gaz.co2} t/an. Usine électrique : {keur(FACTORIES.elec.price - (s.event === 'subvention' ? 10 : 0))}, fonctionnement {keur(FACTORIES.elec.run)}/an, {FACTORIES.elec.co2} t/an. Revente : moitié du prix.</p>
     case 'pioche':
-      return <p className="note">Chaque équipe a reçu sa carte gratuite{s.event === 'salon' ? ' (deux avec le Salon professionnel)' : ''}. Les cartes se jouent depuis l'écran des équipes. Un coup bas peut viser une équipe qui n'en a pas encore subi ce tour.</p>
+      return <p className="note">Chaque équipe a reçu {s.event === 'salon' ? 'deux cartes (Salon professionnel)' : 'une carte'}. Elles se jouent à tout moment depuis les écrans des équipes. Une équipe ne subit qu'un coup bas par an.</p>
     case 'encheres':
       return (
         <div className="scroll">
@@ -256,6 +268,8 @@ function PhaseDetail({ s, pv }: { s: GameState; pv: PublicView }) {
       return <p className="note">Le détail des enchères (qui a obtenu quoi, à quel prix) est dans l'onglet confidentiel.</p>
     case 'bilan':
       return (
+        <div className="stack">
+        <div className="stack" style={{ gap: 6 }}><h3 style={{ margin: 0 }}>Cours de bourse</h3><ShareChart pv={pv} /></div>
         <div className="scroll">
           <table>
             <thead><tr><th>Briqueterie</th><th className="num">CO2 de l'année</th><th className="num">CO2 cumulé</th></tr></thead>
@@ -265,22 +279,33 @@ function PhaseDetail({ s, pv }: { s: GameState; pv: PublicView }) {
             })}</tbody>
           </table>
         </div>
+        </div>
       )
   }
 }
 
+/** Résultats des enchères, fournisseur par fournisseur : qui a eu combien d'argiles, à quel prix. */
 export function AuctionTable({ s }: { s: GameState }) {
   const lines = s.auction ?? []
   return (
-    <details>
+    <details open>
       <summary><b>Résultats des enchères</b></summary>
-      <div className="scroll">
-        <table>
-          <thead><tr><th>Fournisseur</th><th>Briqueterie</th><th className="num">Prix offert</th><th className="num">Servies / demandées</th></tr></thead>
-          <tbody>{lines.map((l, i) => (
-            <tr key={i}><td>{s.suppliers.find(x => x.id === l.supplier)?.name}</td><td>{s.teams[l.team].name}</td><td className="num">{keur(l.price)}</td><td className="num">{l.served} / {l.asked}</td></tr>
-          ))}</tbody>
-        </table>
+      <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', marginTop: 8 }}>
+        {s.suppliers.map(sup => {
+          const ls = lines.filter(l => l.supplier === sup.id)
+          const served = ls.reduce((a, l) => a + l.served, 0)
+          return (
+            <div key={sup.id} className="gcard">
+              <div className="row between"><h4>{sup.name}</h4><small className="row" style={{ gap: 3 }}>{served}/{sup.qty} <Clay size={16} /></small></div>
+              {ls.length ? ls.map((l, i) => (
+                <div key={i} className="served-row">
+                  <span className="row" style={{ gap: 6 }}><span className="dot" style={{ background: s.teams[l.team].color }} />{s.teams[l.team].name} <small className="muted">{keur(l.price)}</small></span>
+                  <span className="row" style={{ gap: 4 }}><span className="pile">{Array.from({ length: l.asked }, (_, k) => <span key={k} style={{ opacity: k < l.served ? 1 : 0.25 }}><Clay size={14} /></span>)}</span><b>{l.served}/{l.asked}</b></span>
+                </div>
+              )) : <small className="muted">Aucune offre</small>}
+            </div>
+          )
+        })}
       </div>
     </details>
   )

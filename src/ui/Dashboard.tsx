@@ -8,7 +8,7 @@ import { fmt, keur, tonnes } from './common'
 
 const FLOW_LABEL: Record<typeof FLOW_KEYS[number], string> = {
   ventes: 'Ventes aux clients', marche: 'Ventes au marché', argile: "Achats d'argile", usines: 'Achats et ventes d’usines',
-  fonctionnement: 'Fonctionnement des usines', cartes: 'Cartes et repioches', penalites: 'Pénalités et amendes', autres: 'Corrections, remise à zéro',
+  fonctionnement: 'Fonctionnement des usines', cartes: 'Cartes et contrats piochés', penalites: 'Pénalités et amendes', autres: 'Corrections, remise à zéro',
 }
 // Trois origines du CO2 (palette catégorielle validée : 3 couleurs distinguables, daltonisme compris).
 const CO2_GROUPS = [
