@@ -6,13 +6,14 @@ import { hostSession, loadBots, saveBots } from '../lib/store'
 import type { LobbyBot } from '../lib/store'
 import { FACTORIES, PARAMS, DECOR } from '../game/data'
 import {
-  EV, adjust, applyAction, isReady, runCost, newGame, nextPhase, phaseOf, publicView, teamView, yearOf,
+  EV, adjust, roundsOf, applyAction, isReady, runCost, newGame, nextPhase, phaseOf, publicView, teamView, yearOf,
 } from '../game/engine'
 import type { Action, BotLevel, GameState, PublicView } from '../game/engine'
 import { BOT_LEVELS, BOT_NAMES, botLevelName, botPending, playBots } from '../game/bots'
 import { startTicker } from '../lib/ticker'
 import {
   Co2Track, EndCharts, EventCard, Factories, Header, Modal, PhaseSplash, PhaseTrack, Ranking, RegCard, ShareChart, Timer, fmt, keur, tonnes,
+  InfoTip, Stepper,
 } from './common'
 import { PHASES, regLabel } from './labels'
 import { Clay, Cloud } from './icons'
@@ -42,6 +43,9 @@ export default function Host({ gameId }: { gameId: string }) {
   const [showDecor, setShowDecor] = useState(false)
   const [bots, setBotsRaw] = useState<LobbyBot[]>(() => loadBots(gameId))
   const setBots = (b: LobbyBot[]) => { saveBots(gameId, b); setBotsRaw(b) }
+  const roundsKey = `carbonopoly-rounds-${gameId}`
+  const [rounds, setRoundsRaw] = useState<number>(() => Number(localStorage.getItem(roundsKey)) || PARAMS.rounds)
+  const setRounds = (n: number) => { localStorage.setItem(roundsKey, String(n)); setRoundsRaw(n) }
   const queue = useRef<Promise<void>>(Promise.resolve())
   const undo = useRef<GameState[]>([])
   const chan = useRef<ReturnType<typeof gameChannel> | null>(null)
@@ -125,7 +129,7 @@ export default function Host({ gameId }: { gameId: string }) {
       const s = newGame([
         ...t.map(x => ({ id: x.id, name: x.name, color: x.color, seat: x.seat, players: x.players })),
         ...bots.map((b, i) => ({ id: b.id, name: b.name, color: free[i % free.length], seat: seat0 + i, players: [], bot: b.level })),
-      ])
+      ], Math.random, { rounds })
       await persist(s)
       setGame(await fetchGame(gameId))
     } finally { setBusy(false) }
@@ -162,11 +166,11 @@ export default function Host({ gameId }: { gameId: string }) {
 
   if (!game) return <><Header /><main className="wrap" style={{ paddingTop: 24 }}>{err ? <div className="error">{err}</div> : <p>Chargement…</p>}</main></>
 
-  if (!state) return <Lobby game={game} teams={teams} bots={bots} setBots={setBots} err={err} busy={busy} onStart={start} onRemove={id => run(async () => { await rpc('host_remove_team', { p_game: gameId, p_token: token, p_team: id }); setTeams(await fetchTeams(gameId)) })} onDecor={() => setShowDecor(true)} showDecor={showDecor} closeDecor={() => setShowDecor(false)} />
+  if (!state) return <Lobby game={game} teams={teams} bots={bots} setBots={setBots} rounds={rounds} setRounds={setRounds} err={err} busy={busy} onStart={start} onRemove={id => run(async () => { await rpc('host_remove_team', { p_game: gameId, p_token: token, p_team: id }); setTeams(await fetchTeams(gameId)) })} onDecor={() => setShowDecor(true)} showDecor={showDecor} closeDecor={() => setShowDecor(false)} />
 
   const pv = publicView(state)
   const ph = phaseOf(state)
-  const nextLabel = state.finished ? '' : ph.id === 'bilan' ? (state.round >= PARAMS.rounds ? 'Terminer la partie' : `Passer à l'année ${yearOf(state.round + 1)}`) : `Phase ${ph.n + 1} : ${PHASES[state.phase + 1].name}`
+  const nextLabel = state.finished ? '' : ph.id === 'bilan' ? (state.round >= roundsOf(state) ? 'Terminer la partie' : `Passer à l'année ${yearOf(state.round + 1)}`) : `Phase ${ph.n + 1} : ${PHASES[state.phase + 1].name}`
 
   return (
     <>
@@ -191,7 +195,7 @@ export default function Host({ gameId }: { gameId: string }) {
           <div className="layout">
             <section className="stack">
               <div className="row between">
-                <h1 style={{ margin: 0 }}>Année {pv.year} <small style={{ fontSize: '0.5em' }}>· tour {state.round} sur {PARAMS.rounds}</small></h1>
+                <h1 style={{ margin: 0 }}>Année {pv.year} <small style={{ fontSize: '0.5em' }}>· tour {state.round} sur {roundsOf(state)}</small></h1>
                 <span className="pill">Première équipe : {state.teams[state.order[0]].name}</span>
               </div>
               <PhaseTrack phase={state.phase} />
@@ -210,7 +214,7 @@ export default function Host({ gameId }: { gameId: string }) {
                 </div>
               </div>
               <h3 style={{ marginTop: 8 }}>Les briqueteries</h3>
-              <p className="muted" style={{ margin: 0 }}>Cet écran peut être projeté : il ne montre ni les trésoreries, ni les contrats, ni les offres. Ils sont dans l'onglet confidentiel.</p>
+              <p className="muted" style={{ margin: 0 }}>Cet écran peut être projeté : il ne montre ni les trésoreries ni les contrats. Ils sont dans l'onglet confidentiel.</p>
               <div className="teams-board">
                 {pv.teams.map(t => (
                   <div className="tcard" key={t.id} style={{ ['--c' as string]: t.color }}>
@@ -278,7 +282,7 @@ function PhaseDetail({ s, pv }: { s: GameState; pv: PublicView }) {
     case 'contrats':
       return <p className="note">Chaque équipe voit ses contrats sur son écran : accepter, refuser, ou en piocher d'autres (gratuit, puis 1 k€, 2 k€…). Ils restent confidentiels.</p>
     case 'usines':
-      return <p className="note">Usine à gaz : {keur(FACTORIES.gaz.price)}, fonctionnement {keur(runCost(s, 'gaz'))}/an, {FACTORIES.gaz.co2} t/an. Usine électrique : {keur(FACTORIES.elec.price - (s.event === 'subvention' ? EV.subvention(s.round) : 0))}, fonctionnement {keur(runCost(s, 'elec'))}/an, {FACTORIES.elec.co2} t/an. Revente : moitié du prix.</p>
+      return <p className="note">Usine à gaz : {keur(FACTORIES.gaz.price)}, fonctionnement {keur(runCost(s, 'gaz'))}/an, {FACTORIES.gaz.co2} t/an. Usine électrique : {keur(FACTORIES.elec.price - (s.event === 'subvention' ? EV.subvention(s) : 0))}, fonctionnement {keur(runCost(s, 'elec'))}/an, {FACTORIES.elec.co2} t/an. Revente : moitié du prix.</p>
     case 'pioche':
       return <p className="note">Chaque équipe a reçu {s.event === 'salon' ? 'deux cartes (Salon professionnel)' : 'une carte'}. Elles se jouent à tout moment depuis les écrans des équipes. Une équipe ne subit qu'un coup bas par an.</p>
     case 'encheres':
@@ -294,7 +298,7 @@ function PhaseDetail({ s, pv }: { s: GameState; pv: PublicView }) {
       )
     case 'production':
     case 'livraison':
-      return <p className="note">Le détail des enchères (qui a obtenu quoi, à quel prix) est dans l'onglet confidentiel.</p>
+      return s.auction?.length ? <AuctionTable key={pv.phaseId} s={s} open={pv.phaseId === 'production'} /> : null
     case 'bilan':
       return (
         <div className="stack">
@@ -314,10 +318,10 @@ function PhaseDetail({ s, pv }: { s: GameState; pv: PublicView }) {
 }
 
 /** Résultats des enchères, fournisseur par fournisseur : qui a eu combien d'argiles, à quel prix. */
-export function AuctionTable({ s }: { s: GameState }) {
+export function AuctionTable({ s, open = true }: { s: GameState; open?: boolean }) {
   const lines = s.auction ?? []
   return (
-    <details open>
+    <details open={open}>
       <summary><b>Résultats des enchères</b></summary>
       <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', marginTop: 8 }}>
         {s.suppliers.map(sup => {
@@ -328,7 +332,7 @@ export function AuctionTable({ s }: { s: GameState }) {
               <div className="row between"><h4>{sup.name}</h4><small className="row" style={{ gap: 3 }}>{served}/{sup.qty} <Clay size={16} /></small></div>
               {ls.length ? ls.map((l, i) => (
                 <div key={i} className="served-row">
-                  <span className="row" style={{ gap: 6 }}><span className="dot" style={{ background: s.teams[l.team].color }} />{s.teams[l.team].name} <small className="muted">{keur(l.price)}</small></span>
+                  <span className="served-who"><span><span className="dot" style={{ background: s.teams[l.team].color }} /><em>{s.teams[l.team].name}</em></span><small className="muted">{keur(l.price)} l'argile</small></span>
                   <span className="row" style={{ gap: 4 }}><span className="pile">{Array.from({ length: l.asked }, (_, k) => <span key={k} style={{ opacity: k < l.served ? 1 : 0.25 }}><Clay size={14} /></span>)}</span><b>{l.served}/{l.asked}</b></span>
                 </div>
               )) : <small className="muted">Aucune offre</small>}
@@ -340,8 +344,11 @@ export function AuctionTable({ s }: { s: GameState }) {
   )
 }
 
-function Lobby({ game, teams, bots, setBots, err, busy, onStart, onRemove, onDecor, showDecor, closeDecor }: {
-  game: GameRow; teams: TeamRow[]; bots: LobbyBot[]; setBots: (b: LobbyBot[]) => void; err: string; busy: boolean
+const NUM = ['zéro', 'un', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf', 'dix']
+const decorText = (n: number) => DECOR.replace('six ans', `${NUM[n] ?? n} ans`)
+
+function Lobby({ game, teams, bots, setBots, rounds, setRounds, err, busy, onStart, onRemove, onDecor, showDecor, closeDecor }: {
+  game: GameRow; teams: TeamRow[]; bots: LobbyBot[]; setBots: (b: LobbyBot[]) => void; rounds: number; setRounds: (n: number) => void; err: string; busy: boolean
   onStart: () => void; onRemove: (id: string) => void; onDecor: () => void; showDecor: boolean; closeDecor: () => void
 }) {
   const [qr, setQr] = useState('')
@@ -396,6 +403,11 @@ function Lobby({ game, teams, bots, setBots, err, busy, onStart, onRemove, onDec
               <small>{BOT_LEVELS.find(l => l.id === level)!.desc}</small>
               <div className="row"><button className="btn" type="button" onClick={addBot} disabled={total >= MAX_TEAMS}>Ajouter un robot {botLevelName(level).toLowerCase()}</button></div>
             </div>
+            <div className="row between card" style={{ background: 'var(--cream)' }}>
+              <span className="row" style={{ gap: 6 }}><b>📅 Durée de la partie</b>
+                <InfoTip>Un tour par année. Les contrats, les événements et l'offre d'argile montent en puissance sur la durée choisie ; la dernière année reste la plus dure. Comptez environ 20 minutes par année.</InfoTip></span>
+              <Stepper value={rounds} onChange={setRounds} min={PARAMS.minRounds} max={PARAMS.maxRounds} label="années" format={n => `${n} ans`} />
+            </div>
             {err && <div className="error">{err}</div>}
             <div className="row">
               <button className="btn brick big" disabled={total < 2 || total > MAX_TEAMS || busy} onClick={onStart}>Lancer la partie</button>
@@ -416,7 +428,7 @@ function Lobby({ game, teams, bots, setBots, err, busy, onStart, onRemove, onDec
           </aside>
         </div>
       </main>
-      {showDecor && <Modal onClose={closeDecor}><h3>Le décor, à raconter</h3><p className="say">« {DECOR} »</p><button className="btn" onClick={closeDecor}>Fermer</button></Modal>}
+      {showDecor && <Modal onClose={closeDecor}><h3>Le décor, à raconter</h3><p className="say">« {decorText(rounds)} »</p><button className="btn" onClick={closeDecor}>Fermer</button></Modal>}
     </>
   )
 }

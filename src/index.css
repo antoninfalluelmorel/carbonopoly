@@ -243,7 +243,10 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .gauge-row:nth-child(1) .gauge-bar i { background: #a8774e; }
 .gauge-row:nth-child(1) .gauge-bar i.inc { background: repeating-linear-gradient(135deg, #a8774e 0 3px, transparent 3px 6px); border: 1px solid #a8774e; box-sizing: border-box; }
 .gauge-row:nth-child(3) .gauge-bar i { background: var(--brick); }
-.gauge-row .num { text-align: right; font-variant-numeric: tabular-nums; }
+.gauge-row .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gauge-row { grid-template-columns: 130px 1fr 44px; }
+.gauge-bar i.lost { background: repeating-linear-gradient(135deg, #c0392b 0 3px, transparent 3px 7px); border: 1.5px dashed #c0392b; box-sizing: border-box; opacity: .8; }
+.cracked { color: #c0392b; font-size: 13px; margin-right: 2px; }
 
 /* Ressources (façon jeu de gestion) */
 .res { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -271,7 +274,10 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .status.wait { background: #f4ecd8; color: #8a6a12; }
 .up { color: var(--moss-d); } .down { color: var(--red); }
 .served { display: grid; gap: 6px; }
-.served-row { display: grid; grid-template-columns: minmax(100px, 1fr) auto; gap: 8px; align-items: center; }
+.served-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.served-who { min-width: 0; display: grid; }
+.served-who > span { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.served-who > span > em { font-style: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cta { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; background: #fdf3df; border: 2px solid var(--gold); border-radius: 14px; padding: 12px 14px; }
 .stepper button:disabled { color: #c9c2b6; cursor: not-allowed; background: transparent; }
 .stepper output { min-width: 56px; }

@@ -141,7 +141,7 @@ export default function Team({ teamId }: { teamId: string }) {
           <div className="layout">
             <section className="stack">
               <div className="row between">
-                <h2 style={{ margin: 0 }}>Année {pv.year} <small className="muted" style={{ fontSize: '.6em' }}>· tour {pv.round}/{PARAMS.rounds}</small></h2>
+                <h2 style={{ margin: 0 }}>Année {pv.year} <small className="muted" style={{ fontSize: '.6em' }}>· tour {pv.round}/{pv.rounds}</small></h2>
                 {pv.order[0] === teamId && <span className="pill ok">Vous commencez</span>}
               </div>
               <PhaseTrack phase={pv.phase} />
@@ -454,7 +454,7 @@ function BidPanel({ pv, view, send, sending }: { pv: PublicView; view: View; sen
             <div key={b.supplier} className="gcard"><Stamp>Envoyé</Stamp><h4>{pv.suppliers.find(x => x.id === b.supplier)?.name ?? b.supplier}</h4><span className="row" style={{ gap: 6 }}><b className="big-n">{b.qty}</b><Clay /> à <b>{keur(b.price)}</b></span></div>
           )) : <div className="gcard"><Stamp tone="wait">Rien</Stamp><h4>Pas d'achat cette année</h4></div>}
         </div>
-        <CapacityGauge clay={view.clay} incoming={t.bids.reduce((a, b) => a + b.qty, 0)} capacity={view.capacity} need={need} bricks={t.bricks} />
+        <CapacityGauge clay={view.clay} incoming={t.bids.reduce((a, b) => a + b.qty, 0)} capacity={view.capacity} need={need} bricks={t.bricks} mods={view.capacityMods} />
       </div>
     )
   }
@@ -462,7 +462,7 @@ function BidPanel({ pv, view, send, sending }: { pv: PublicView; view: View; sen
   const incoming = pv.suppliers.reduce((a, s) => a + get(s.id).qty, 0)
   return (
     <div className="stack">
-      <CapacityGauge clay={view.clay} incoming={incoming} capacity={view.capacity} need={need} bricks={t.bricks} />
+      <CapacityGauge clay={view.clay} incoming={incoming} capacity={view.capacity} need={need} bricks={t.bricks} mods={view.capacityMods} />
       <div className="bid-grid">
         {pv.suppliers.map(s => {
           const def = [...SUPPLIERS, BONUS_SUPPLIER].find(x => x.id === s.id)
@@ -519,7 +519,7 @@ function ProductionPanel({ pv, view, send, sending }: { pv: PublicView; view: Vi
   const best = Math.min(view.clay, view.capacity)
   const [choice, setN] = useState<number | null>(null)
   const n = choice ?? best // par défaut : tout ce que les usines peuvent transformer
-  const fake = { event: pv.event, round: pv.round } as GameState // la manche compte : la canicule est plus forte en fin de partie
+  const fake = { event: pv.event, round: pv.round, rounds: pv.rounds } as GameState // la manche compte : la canicule est plus forte en fin de partie
   const done = t.plan.clay != null
   const p = produce(fake, t, done ? t.plan.clay! : Math.min(n, best))
   const ratio = p.bricks ? (t.co2Round / p.bricks) : null
@@ -527,7 +527,7 @@ function ProductionPanel({ pv, view, send, sending }: { pv: PublicView; view: Vi
   return (
     <div className="stack">
       <AuctionResults view={view} />
-      <CapacityGauge clay={view.clay} capacity={view.capacity} need={need} bricks={t.bricks} />
+      <CapacityGauge clay={view.clay} capacity={view.capacity} need={need} bricks={t.bricks} mods={view.capacityMods} />
       {!done && (
         <div className="row">
           <span className="row" style={{ gap: 6 }}><Clay /> Argiles à transformer</span>

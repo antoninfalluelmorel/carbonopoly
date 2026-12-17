@@ -12,7 +12,7 @@
 
 import { FACTORIES, PARAMS } from './data'
 import type { FactoryType } from './data'
-import {
+import { roundsOf,
   EV, applyAction, cardBlocked, cardDef, clayCount, contractDrawCost, factoryPrice, hasReg, isReady,
   marketPrice, maxClayUseful, minPriceFor, phaseOf, round2, score,
 } from './engine'
@@ -32,8 +32,8 @@ type Rnd = () => number
 
 const factoryCo2 = (types: FactoryType[]) => types.reduce((a, f) => a + FACTORIES[f].co2, 0)
 const types = (t: TeamState) => t.factories.map(f => f.type)
-const roundsLeft = (s: GameState) => PARAMS.rounds - s.round + 1 // année en cours comprise
-const capPerFactory = (s: GameState) => (s.event === 'canicule' ? EV.caniculeCap(s.round) : PARAMS.factoryCapacity)
+const roundsLeft = (s: GameState) => roundsOf(s) - s.round + 1 // année en cours comprise
+const capPerFactory = (s: GameState) => (s.event === 'canicule' ? EV.caniculeCap(s) : PARAMS.factoryCapacity)
 
 /** Ratio carbone attendu (t/brique) avec ces usines, n argiles transformées dont le carbone total est clayT. */
 const ratioOf = (fCo2: number, n: number, clayT: number) => (n > 0 ? (fCo2 + clayT) / n : Infinity)
@@ -268,7 +268,7 @@ function doDelivery(s: GameState, id: string, level: BotLevel): GameState {
   for (const c of order) s = act(s, id, { type: 'deliver', uid: c.uid })
   const t = s.teams[id]
   let sell = t.bricks
-  if (level === 'expert' && s.round < PARAMS.rounds && marketPrice(s) < 7) sell = Math.max(0, t.bricks - 2)
+  if (level === 'expert' && s.round < roundsOf(s) && marketPrice(s) < 7) sell = Math.max(0, t.bricks - 2)
   return act(s, id, { type: 'sell', qty: sell })
 }
 

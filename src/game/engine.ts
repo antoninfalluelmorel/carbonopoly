@@ -80,6 +80,7 @@ export interface GameState {
   firstSeat: number
   order: string[] // ordre des équipes ce tour
   teamIds: string[] // ordre des sièges
+  rounds?: number // nombre d'années de la partie
   regulations: string[]
   regDrawn: string | null
   event: string
@@ -126,26 +127,40 @@ const k = (n: number) => `${round2(n).toLocaleString('fr-FR')} k€`
 
 // ---------- règles dérivées ----------
 
-/** Les événements se durcissent (ou s'améliorent) au fil des années : 1 (années 1-3), 2 (4-5), 3 (6). */
-export const eventLevel = (round: number) => (round <= 3 ? 1 : round <= 5 ? 2 : 3)
+/** Nombre d'années de la partie (réglé à la création, 6 par défaut). */
+export const roundsOf = (s: { rounds?: number }) => s.rounds ?? PARAMS.rounds
+/**
+ * Où en est la partie, ramené à une partie de 6 ans (1 à 6, avec décimales) : les paquets de contrats,
+ * la force des événements, l'offre d'argile et les questions du bilan suivent cette progression,
+ * quel que soit le nombre d'années choisi.
+ */
+export const progress = (s: { round: number; rounds?: number }) => {
+  const n = roundsOf(s)
+  return n <= 1 ? 6 : 1 + ((s.round - 1) * 5) / (n - 1)
+}
+export const stageOf = (s: { round: number; rounds?: number }) => Math.round(progress(s))
+type RoundCtx = { round: number; rounds?: number }
+/** Les événements se durcissent (ou s'améliorent) au fil des années : 1 (début), 2 (milieu), 3 (dernière année). */
+export const eventLevel = (c: RoundCtx) => (c.round >= roundsOf(c) ? 3 : stageOf(c) <= 3 ? 1 : 2)
 export const EV = {
-  gazMult: (r: number) => [2, 2.5, 3][eventLevel(r) - 1],
-  subvention: (r: number) => [10, 15, 20][eventLevel(r) - 1],
-  caniculeCap: (r: number) => [3, 3, 2][eventLevel(r) - 1],
-  penurie: (r: number) => [1, 2, 3][eventLevel(r) - 1],
-  secheresse: (r: number) => [2, 1, 0][eventLevel(r) - 1],
-  verte: (r: number) => [3, 4, 5][eventLevel(r) - 1],
-  demande: (r: number) => [7, 8, 9][eventLevel(r) - 1],
-  salon: (r: number) => [1, 1, 2][eventLevel(r) - 1],
+  gazMult: (c: RoundCtx) => [2, 2.5, 3][eventLevel(c) - 1],
+  subvention: (c: RoundCtx) => [10, 15, 20][eventLevel(c) - 1],
+  caniculeCap: (c: RoundCtx) => [3, 3, 2][eventLevel(c) - 1],
+  penurie: (c: RoundCtx) => [1, 2, 3][eventLevel(c) - 1],
+  secheresse: (c: RoundCtx) => [2, 1, 0][eventLevel(c) - 1],
+  verte: (c: RoundCtx) => [3, 4, 5][eventLevel(c) - 1],
+  demande: (c: RoundCtx) => [7, 8, 9][eventLevel(c) - 1],
+  salon: (c: RoundCtx) => [1, 1, 2][eventLevel(c) - 1],
 }
 /** Effet d'un événement l'année donnée (texte affiché aux joueurs). */
-export function eventText(id: string, round: number): string {
+export function eventText(id: string, round: RoundCtx): string {
+  const hard = eventLevel(round) >= 2
   switch (id) {
     case 'gaz': return `Le fonctionnement des usines à gaz est multiplié par ${String(EV.gazMult(round)).replace('.', ',')} cette année.`
-    case 'tension': return round >= 4 ? 'Terra Import ne livre pas cette année, et Argiles du Centre propose moitié moins.' : 'Terra Import ne livre pas cette année.'
+    case 'tension': return hard ? 'Terra Import ne livre pas cette année, et Argiles du Centre propose moitié moins.' : 'Terra Import ne livre pas cette année.'
     case 'penurie': return `Chaque fournisseur offre ${EV.penurie(round)} argile${EV.penurie(round) > 1 ? 's' : ''} de moins.`
     case 'canicule': return `Chaque usine transforme ${EV.caniculeCap(round)} argiles au plus cette année.`
-    case 'secheresse': return EV.secheresse(round) ? `La carrière locale n'offre que ${EV.secheresse(round)} argile${EV.secheresse(round) > 1 ? 's' : ''}${round >= 4 ? ', et ReTerre 2 au plus' : ''}.` : "La carrière locale n'offre rien, et ReTerre 2 argiles au plus."
+    case 'secheresse': return EV.secheresse(round) ? `La carrière locale n'offre que ${EV.secheresse(round)} argile${EV.secheresse(round) > 1 ? 's' : ''}${hard ? ', et ReTerre 2 au plus' : ''}.` : "La carrière locale n'offre rien, et ReTerre 2 argiles au plus."
     case 'nouveau': return `Argile Verte s'installe : ${EV.verte(round)} argiles à 1 t, prix minimum 3 k€.`
     case 'salon': return `Chaque équipe pioche ${EV.salon(round)} carte${EV.salon(round) > 1 ? 's' : ''} gratuite${EV.salon(round) > 1 ? 's' : ''} de plus.`
     case 'subvention': return `Une usine électrique achetée cette année coûte ${EV.subvention(round)} k€ de moins.`
@@ -156,7 +171,7 @@ export function eventText(id: string, round: number): string {
 
 export function gasRunCost(s: GameState) {
   let c = FACTORIES.gaz.run + (hasReg(s, 'quotas') ? 2 : 0)
-  if (s.event === 'gaz') c *= EV.gazMult(s.round)
+  if (s.event === 'gaz') c *= EV.gazMult(s)
   return c
 }
 export function runCost(s: GameState, type: FactoryType) {
@@ -165,13 +180,13 @@ export function runCost(s: GameState, type: FactoryType) {
 export function factoryPrice(s: GameState, t: TeamState, type: FactoryType) {
   if (type === 'gaz') return FACTORIES.gaz.price
   let p = FACTORIES.elec.price
-  if (s.event === 'subvention') p -= EV.subvention(s.round)
+  if (s.event === 'subvention') p -= EV.subvention(s)
   p -= t.flags.elecDiscount
   return Math.max(0, p)
 }
 /** Argiles que chaque usine peut transformer, et si elle produit 1 brique de plus (ACV, R&D). */
 export function factoryCaps(s: GameState, t: TeamState): { cap: number; bonus: boolean }[] {
-  const base = s.event === 'canicule' ? EV.caniculeCap(s.round) : PARAMS.factoryCapacity
+  const base = s.event === 'canicule' ? EV.caniculeCap(s) : PARAMS.factoryCapacity
   const caps = t.factories.map(() => ({ cap: base, bonus: t.flags.rd }))
   if (t.flags.panne && caps.length) caps[caps.length - 1].cap = Math.min(caps[caps.length - 1].cap, 2)
   if (t.flags.acv && !t.flags.rd) {
@@ -193,6 +208,19 @@ export function produce(s: GameState, t: TeamState, clay: number) {
   }
   return { bricks, used: clay - left }
 }
+/** Capacité normale et ce qui la réduit cette année (événement, coup bas), pour l'infobulle. */
+export function capacityMods(s: GameState, t: TeamState): { base: number; mods: { label: string; delta: number }[] } {
+  const n = t.factories.length
+  const base = n * PARAMS.factoryCapacity
+  const mods: { label: string; delta: number }[] = []
+  let per = PARAMS.factoryCapacity
+  if (s.event === 'canicule' && n) {
+    per = EV.caniculeCap(s)
+    mods.push({ label: `Canicule : ${per} argiles max par usine`, delta: (per - PARAMS.factoryCapacity) * n })
+  }
+  if (t.flags.panne && n && per > 2) mods.push({ label: "Panne d'usine : une usine limitée à 2 argiles", delta: 2 - per })
+  return { base, mods }
+}
 export function maxClayUseful(s: GameState, t: TeamState) {
   return factoryCaps(s, t).reduce((a, c) => a + c.cap, 0)
 }
@@ -208,14 +236,13 @@ function currentSuppliers(s: GameState): SupplierOffer[] {
   const n = s.teamIds.length
   // Quantités prévues pour 4 équipes, ramenées au nombre d'équipes ; moins de fournisseurs à 2 équipes.
   // L'offre grandit chaque année, comme la demande des clients.
-  const grow = 1 + PARAMS.supplyGrowth * (s.round - 1)
+  const grow = 1 + PARAMS.supplyGrowth * (progress(s) - 1)
   const scale = (q: number) => Math.max(1, Math.ceil((q * n * grow) / 4))
   let list: SupplierOffer[] = SUPPLIERS.filter(d => n >= (d.minTeams ?? 0)).map(d => ({ ...d, qty: scale(d.qty), surcharge: 0 }))
-  const r = s.round
-  if (s.event === 'nouveau') list.push({ ...BONUS_SUPPLIER, qty: Math.max(1, Math.ceil((EV.verte(r) * n) / 4)), surcharge: 0 })
-  if (s.event === 'tension') list = list.filter(x => x.id !== 'terra').map(x => (r >= 4 && x.id === 'centre' ? { ...x, qty: Math.ceil(x.qty / 2) } : x))
-  if (s.event === 'penurie') list = list.map(x => ({ ...x, qty: Math.max(0, x.qty - EV.penurie(r)) }))
-  if (s.event === 'secheresse') list = list.map(x => (x.id === 'carriere' ? { ...x, qty: Math.min(EV.secheresse(r), x.qty) } : r >= 4 && x.id === 'reterre' ? { ...x, qty: Math.min(2, x.qty) } : x))
+  if (s.event === 'nouveau') list.push({ ...BONUS_SUPPLIER, qty: Math.max(1, Math.ceil((EV.verte(s) * n) / 4)), surcharge: 0 })
+  if (s.event === 'tension') list = list.filter(x => x.id !== 'terra').map(x => (eventLevel(s) >= 2 && x.id === 'centre' ? { ...x, qty: Math.ceil(x.qty / 2) } : x))
+  if (s.event === 'penurie') list = list.map(x => ({ ...x, qty: Math.max(0, x.qty - EV.penurie(s)) }))
+  if (s.event === 'secheresse') list = list.map(x => (x.id === 'carriere' ? { ...x, qty: Math.min(EV.secheresse(s), x.qty) } : eventLevel(s) >= 2 && x.id === 'reterre' ? { ...x, qty: Math.min(2, x.qty) } : x))
   list = list.filter(x => x.qty > 0)
   list = list.map(x => {
     let t = x.t, surcharge = 0
@@ -233,7 +260,7 @@ export function minPriceFor(sup: SupplierOffer, t: TeamState) {
 
 export interface TeamSeed { id: string; name: string; color: string; seat: number; players: string[]; bot?: BotLevel }
 
-export function newGame(teams: TeamSeed[], rnd: () => number = Math.random): GameState {
+export function newGame(teams: TeamSeed[], rnd: () => number = Math.random, opts: { rounds?: number } = {}): GameState {
   const sorted = [...teams].sort((a, b) => a.seat - b.seat)
   const n = sorted.length
   const s: GameState = {
@@ -242,8 +269,10 @@ export function newGame(teams: TeamSeed[], rnd: () => number = Math.random): Gam
     teamIds: sorted.map(t => t.id), regulations: [], regDrawn: null, event: LAUNCH_EVENT.id,
     decks: { contracts: [], reg: [], event: [], pioche: [], discard: [] },
     suppliers: [], auction: null, teams: {}, log: [], seq: 0,
+    rounds: Math.max(PARAMS.minRounds, Math.min(PARAMS.maxRounds, Math.round(opts.rounds ?? PARAMS.rounds))),
   }
-  s.decks.contracts = CONTRACT_DECKS.map(deck =>
+  // Un paquet de contrats par année, pris dans le paquet de 6 ans qui correspond à ce moment de la partie.
+  s.decks.contracts = Array.from({ length: roundsOf(s) }, (_, i) => CONTRACT_DECKS[stageOf({ round: i + 1, rounds: s.rounds }) - 1]).map(deck =>
     shuffle(deck.filter(c => n >= 4 || !c.star).map(c => {
       const def = CLIENTS[c.kind]
       return { uid: uid(s, 'c'), kind: c.kind, name: def.name, bricks: c.bricks, price: def.price, cap: def.cap, missing: def.missing }
@@ -322,7 +351,7 @@ function enterPhase(s: GameState) {
   }
   if (id === 'pioche') {
     for (const tid of s.order) {
-      const n = s.event === 'salon' ? 1 + EV.salon(s.round) : 1
+      const n = s.event === 'salon' ? 1 + EV.salon(s) : 1
       for (let i = 0; i < n; i++) draw(s, s.teams[tid])
     }
   }
@@ -349,7 +378,7 @@ function drawContract(s: GameState): Contract {
   const deck = s.decks.contracts[s.round - 1] ?? []
   let c = deck.shift()
   if (!c) {
-    const pool = CONTRACT_DECKS[Math.min(s.round, CONTRACT_DECKS.length) - 1]
+    const pool = CONTRACT_DECKS[Math.min(stageOf(s), CONTRACT_DECKS.length) - 1]
     const tpl = pool[Math.floor(Math.random() * pool.length)]
     const def = CLIENTS[tpl.kind]
     c = { uid: uid(s, 'c'), kind: tpl.kind, name: def.name, bricks: tpl.bricks, price: def.price, cap: def.cap, missing: def.missing }
@@ -453,7 +482,7 @@ function resolveAuction(s: GameState) {
   log(s, 'Enchères résolues.')
 }
 
-export const marketPrice = (s: GameState) => (s.event === 'demande' ? EV.demande(s.round) : PARAMS.marketPrice)
+export const marketPrice = (s: GameState) => (s.event === 'demande' ? EV.demande(s) : PARAMS.marketPrice)
 
 /** Livre un contrat accepté avec les briques en stock (contrat à plafond : il faut tenir le ratio de l'année). */
 function deliverContract(t: TeamState, c: Contract) {
@@ -497,7 +526,7 @@ function deliver(s: GameState) {
  * d'une année sur l'autre. Le calcul n'est pas montré aux joueurs.
  */
 function shareValue(s: GameState, t: TeamState) {
-  const left = PARAMS.rounds - s.round
+  const left = roundsOf(s) - s.round
   const fund = score(s, t).total - 0.5 * left * (t.co2Round + t.co2Extra) * (s.co2Price / 1000)
   const base = PARAMS.startCash + FACTORIES.gaz.price / 2
   t.sentiment = round2(0.5 * (t.sentiment ?? 0) + (Math.random() - 0.5) * 0.24)
@@ -550,7 +579,7 @@ export function nextPhase(prev: GameState): GameState {
   exitPhase(s)
   if (s.phase < PHASES.length - 1) {
     s.phase++
-  } else if (s.round >= PARAMS.rounds) {
+  } else if (s.round >= roundsOf(s)) {
     s.finished = true
     log(s, 'Fin de la partie : la briqueterie passe à la quatrième génération.')
     return s
@@ -869,8 +898,8 @@ export function publicView(s: GameState) {
   return {
     round: s.round, year: yearOf(s.round), phase: s.phase, phaseId: ph.id, phaseStartedAt: s.phaseStartedAt,
     finished: s.finished, co2Price: s.co2Price,
-    regulations: s.regulations, regDrawn: s.regDrawn, event: s.event, eventText: eventText(s.event, s.round),
-    order: s.order, question: BILAN_QUESTIONS[s.round - 1] ?? '',
+    regulations: s.regulations, regDrawn: s.regDrawn, event: s.event, eventText: eventText(s.event, s), rounds: roundsOf(s),
+    order: s.order, question: BILAN_QUESTIONS[stageOf(s) - 1] ?? '',
     suppliers: ph.id === 'encheres' ? s.suppliers : [],
     teams: s.teamIds.map(id => {
       const t = s.teams[id]
@@ -904,6 +933,7 @@ export function teamView(s: GameState, id: string) {
       nextContract: contractDrawCost(t),
     },
     capacity: maxClayUseful(s, t),
+    capacityMods: capacityMods(s, t),
     clay: clayCount(t),
     minPrices: sup,
     score: score(s, t),

@@ -7,11 +7,11 @@ function seeded(seed: number) {
   return () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296 }
 }
 
-function botGame(levels: BotLevel[], seed: number) {
+function botGame(levels: BotLevel[], seed: number, rounds?: number) {
   const rnd = seeded(seed)
-  let s: GameState = newGame(levels.map((bot, i) => ({ id: `b${i}`, name: `Robot ${i}`, color: '#000', seat: i, players: [], bot })), rnd)
+  let s: GameState = newGame(levels.map((bot, i) => ({ id: `b${i}`, name: `Robot ${i}`, color: '#000', seat: i, players: [], bot })), rnd, { rounds })
   let guard = 0
-  while (!s.finished && guard++ < 200) {
+  while (!s.finished && guard++ < 400) {
     s = playBots(s, rnd)
     s = nextPhase(s)
   }
@@ -28,6 +28,14 @@ describe('robots', () => {
         expect(t.history).toHaveLength(6)
         expect(t.messages.filter(m => m.tone === 'err' && /invalide|introuvable|inconnue/.test(m.text))).toEqual([])
       }
+    }
+  })
+
+  it('jouent des parties de 3 à 10 ans', () => {
+    for (const rounds of [3, 4, 8, 10]) {
+      const s = botGame(['moyen', 'expert', 'facile'], rounds, rounds)
+      expect(s.finished).toBe(true)
+      for (const t of Object.values(s.teams)) expect(t.history).toHaveLength(rounds)
     }
   })
 

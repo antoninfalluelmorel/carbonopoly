@@ -219,20 +219,37 @@ export function PhaseSplash({ round, phase, year }: { round: number; phase: numb
 }
 
 /** Briques possibles : stock + argiles attendues, face à la capacité et aux contrats. */
-export function CapacityGauge({ clay, incoming = 0, capacity, need, bricks = 0 }: { clay: number; incoming?: number; capacity: number; need: number; bricks?: number }) {
+export function CapacityGauge({ clay, incoming = 0, capacity, need, bricks = 0, mods }: {
+  clay: number; incoming?: number; capacity: number; need: number; bricks?: number
+  mods?: { base: number; mods: { label: string; delta: number }[] }
+}) {
+  const lost = mods?.mods.length ? Math.max(0, mods.base - capacity) : 0
   const rows = [
-    { label: 'Argiles', icon: <Clay size={18} />, a: clay, b: incoming, tip: incoming ? `${clay} en stock + ${incoming} dans vos offres` : `${clay} en stock` },
-    { label: 'Capacité', icon: <Factory size={18} />, a: capacity, b: 0, tip: `Vos usines transforment ${capacity} argiles au plus cette année` },
-    { label: 'Contrats', icon: <Doc size={18} />, a: need, b: 0, tip: `${need} briques à livrer${bricks ? ` (${bricks} déjà en stock)` : ''}` },
+    { label: 'Argiles', icon: <Clay size={18} />, a: clay, b: incoming, lost: 0, tip: incoming ? `${clay} en stock + ${incoming} dans vos offres` : `${clay} en stock` },
+    { label: 'Capacité', icon: <Factory size={18} />, a: capacity, b: 0, lost, tip: `Vos usines transforment ${capacity} argiles au plus cette année` },
+    { label: 'Contrats', icon: <Doc size={18} />, a: need, b: 0, lost: 0, tip: `${need} briques à livrer${bricks ? ` (${bricks} déjà en stock)` : ''}` },
   ]
-  const max = Math.max(1, ...rows.map(r => r.a + r.b))
+  const max = Math.max(1, ...rows.map(r => r.a + r.b + r.lost))
   return (
     <div className="gauge">
       {rows.map(r => (
-        <div className="gauge-row" key={r.label} title={r.tip}>
-          <span className="row" style={{ gap: 6 }}>{r.icon}{r.label}</span>
-          <div className="gauge-bar"><i style={{ width: `${(r.a / max) * 100}%` }} />{r.b > 0 && <i className="inc" style={{ width: `${(r.b / max) * 100}%` }} />}</div>
-          <b className="num">{r.a + r.b}</b>
+        <div className="gauge-row" key={r.label} title={r.lost ? undefined : r.tip}>
+          <span className="row" style={{ gap: 6 }}>
+            {r.icon}{r.label}
+            {r.lost > 0 && mods && (
+              <InfoTip label="Pourquoi la capacité baisse">
+                <b>{mods.base}</b> argiles en temps normal ({mods.base / 4} usine{mods.base > 4 ? 's' : ''} × 4)
+                {mods.mods.map(m => <span key={m.label} style={{ display: 'block' }}>{m.label} : <b>{m.delta}</b></span>)}
+                <span style={{ display: 'block' }}>= <b>{capacity}</b> cette année</span>
+              </InfoTip>
+            )}
+          </span>
+          <div className="gauge-bar">
+            <i style={{ width: `${(r.a / max) * 100}%` }} />
+            {r.b > 0 && <i className="inc" style={{ width: `${(r.b / max) * 100}%` }} />}
+            {r.lost > 0 && <i className="lost" style={{ width: `${(r.lost / max) * 100}%` }} title={`−${r.lost} : ${mods!.mods.map(m => m.label).join(', ')}`} />}
+          </div>
+          <b className="num">{r.lost > 0 && <span className="cracked" aria-hidden>⚡</span>}{r.a + r.b}</b>
         </div>
       ))}
     </div>

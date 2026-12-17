@@ -4,6 +4,8 @@
 
 export const PARAMS = {
   rounds: 6,
+  minRounds: 3,
+  maxRounds: 10,
   firstYear: 2027,
   startCash: 65,
   factoryCapacity: 4,

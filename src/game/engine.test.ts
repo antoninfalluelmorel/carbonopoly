@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyAction, isReady, newGame, nextPhase, phaseOf, produce, publicView, score, teamView } from './engine'
+import { applyAction, capacityMods, isReady, newGame, nextPhase, phaseOf, produce, publicView, score, teamView } from './engine'
 import type { GameState } from './engine'
 
 function seeded(seed: number) {
@@ -209,6 +209,17 @@ describe('moteur', () => {
     while (!(phaseOf(s).id === 'finance' && s.round === 2)) s = nextPhase(s)
     expect(s.teams.t0.history[0].flows!.emprunts).toBe(20)
     expect(s.teams.t0.year!.flows.interets).toBe(-4)
+  })
+
+  it('explique la capacité réduite par la canicule et la panne', () => {
+    let s = newGame(teams(3), seeded(45))
+    while (phaseOf(s).id !== 'production') s = nextPhase(s)
+    const t = s.teams.t0
+    t.factories = [t.factories[0], { ...t.factories[0], id: 'x' }, { ...t.factories[0], id: 'y' }]
+    s.event = 'canicule'; s.round = 2; t.flags.panne = true
+    const m = capacityMods(s, t)
+    expect(m.base).toBe(12)
+    expect(m.base + m.mods.reduce((a, x) => a + x.delta, 0)).toBe(teamView(s, 't0').capacity)
   })
 
   it('valide les finances, puis bloque les emprunts', () => {
