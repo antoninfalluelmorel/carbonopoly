@@ -192,14 +192,12 @@ function TeammateCard({ initialCode }: { initialCode?: string }) {
 
 function CreateCard() {
   const [name, setName] = useState('')
-  const [hostCode, setHostCode] = useState(() => localStorage.getItem('carbonopoly-host-code') ?? '')
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   async function submit(e: FormEvent) {
     e.preventDefault(); setErr(''); setBusy(true)
     try {
-      const [r] = await rpc<{ game_id: string; code: string; host_token: string }[]>('create_game', { p_name: name, p_host_code: hostCode.trim().toUpperCase() })
-      localStorage.setItem('carbonopoly-host-code', hostCode.trim().toUpperCase())
+      const [r] = await rpc<{ game_id: string; code: string; host_token: string }[]>('create_game', { p_name: name })
       saveSession({ kind: 'host', gameId: r.game_id, code: r.code, name: name.trim(), token: r.host_token, at: Date.now() })
       go(`#/animer/${r.game_id}`)
     } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
@@ -208,7 +206,6 @@ function CreateCard() {
     <form className="form" onSubmit={submit}>
       <p className="hint">Créez la session, projetez le code aux équipes, puis pilotez chaque année depuis votre écran.</p>
       <label><span>Nom de la session</span><input value={name} onChange={e => setName(e.target.value)} placeholder="Ex. Formation acheteurs – 15 janvier" maxLength={80} required /></label>
-      <label><span>Code animateur</span><input value={hostCode} onChange={e => setHostCode(e.target.value)} autoComplete="off" spellCheck={false} style={{ textTransform: 'uppercase', letterSpacing: '.15em' }} required /></label>
       {err && <div className="error">{err}</div>}
       <button className="btn dark" disabled={busy}>Créer la session</button>
     </form>
