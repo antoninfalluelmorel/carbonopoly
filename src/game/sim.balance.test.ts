@@ -43,7 +43,7 @@ function report(title: string, levels: BotLevel[], N: number, rounds = 6, rotate
   const yearCash: number[] = Array(rounds).fill(0), yearCo2: number[] = Array(rounds).fill(0), yearBricks: number[] = Array(rounds).fill(0)
   let elecEnd = 0, gazEnd = 0, debtEnd = 0, teamsInDebt = 0, autoLoans = 0, capOver = 0, incomplete = 0, delivered = 0
   let coupsVsRank: number[] = [0, 0, 0, 0, 0], coupsCount: number[] = [0, 0, 0, 0, 0]
-  let marketSales = 0, flowsTot: Rec = {}, supplyT = 0, unsoldT = 0, negScore = 0, debt50 = 0
+  let marketSales = 0, flowsTot: Rec = {}, supplyT = 0, unsoldT = 0, negScore = 0, debt50 = 0, minScore = Infinity, maxScore = -Infinity, maxDebt = 0
   for (let g = 0; g < N; g++) {
     const lv = rotate ? levels.map((_, i) => levels[(i + g) % levels.length]) : levels
     const { s, logs, events, supply: sp, unsold: us } = game(lv, 1000 + g, rounds)
@@ -60,6 +60,7 @@ function report(title: string, levels: BotLevel[], N: number, rounds = 6, rotate
     // 1er joueur de l'année 1 = s.order initial inconnu après coup : on approche par firstSeat
     add(winsFirst, win.t.seat === s.firstSeat ? 'premier' : 'autre')
     for (const x of sc) {
+      minScore = Math.min(minScore, x.sc.total); maxScore = Math.max(maxScore, x.sc.total); maxDebt = Math.max(maxDebt, x.t.debt ?? 0)
       if (x.sc.total < 0) negScore++; if ((x.t.debt ?? 0) >= 50) debt50++
       const k = x.t.bot!; sum[k] ??= {}
       add(sum[k], 'total', x.sc.total); add(sum[k], 'cash', x.sc.cash); add(sum[k], 'usines', x.sc.factories); add(sum[k], 'carbone', x.sc.carbon); add(sum[k], 'dette', x.sc.debt); add(sum[k], 'co2', x.t.co2Total)
@@ -98,6 +99,7 @@ function report(title: string, levels: BotLevel[], N: number, rounds = 6, rotate
     const n = gamesLevel[k]
     out.push(`  ${k.padEnd(7)} score ${(r.total / n).toFixed(1)} = cash ${(r.cash / n).toFixed(1)} + usines/2 ${(r.usines / n / 2).toFixed(1)} − carbone ${(r.carbone / n).toFixed(1)} − dette ${(r.dette / n).toFixed(1)} | CO2 ${(r.co2 / n).toFixed(0)} t`)
   }
+  out.push(`Score min ${minScore.toFixed(1)} ; score max ${maxScore.toFixed(1)} ; dette max ${maxDebt} k€`)
   out.push(`Argile invendue : ${(100 * unsoldT / Math.max(1, supplyT)).toFixed(0)} % ; score négatif : ${(100 * negScore / nT).toFixed(0)} % des équipes ; dette ≥ 50 k€ : ${(100 * debt50 / nT).toFixed(0)} %`)
   out.push(`Usines en fin de partie (par équipe) : gaz ${(gazEnd / nT).toFixed(2)}, élec ${(elecEnd / nT).toFixed(2)} ; dette moyenne ${(debtEnd / nT).toFixed(1)} k€, ${(100 * teamsInDebt / nT).toFixed(0)} % des équipes endettées`)
   out.push(`Livraisons : ${delivered} livrées, ${incomplete} incomplètes, ${capOver} plafond dépassé ; emprunts d'office (lignes de journal) : ${autoLoans}`)
