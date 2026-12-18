@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyAction, capacityMods, isReady, newGame, nextPhase, phaseOf, produce, publicView, score, teamView } from './engine'
+import { adjust, applyAction, capacityMods, isReady, newGame, nextPhase, phaseOf, produce, publicView, score, teamView } from './engine'
 import type { GameState } from './engine'
 
 function seeded(seed: number) {
@@ -233,6 +233,31 @@ describe('moteur', () => {
     expect(terra?.min).toBe(3)
     while (phaseOf(s).id !== 'encheres' || s.round === 1) s = nextPhase(s)
     expect(s.suppliers.find(x => x.id === 'carriere')?.min ?? 3.25).toBe(3.25)
+  })
+
+  it('« La BCE relève ses taux » : intérêts à 15 % en début de partie', () => {
+    let s = newGame(teams(3), seeded(48))
+    s.teams.t0.debt = 20
+    while (phaseOf(s).id !== 'pioche') s = nextPhase(s)
+    s.event = 'bce'
+    const cash = s.teams.t0.cash
+    s = nextPhase(s)
+    expect(s.teams.t0.cash).toBe(cash - 3)
+  })
+
+  it('borne les corrections de l\'animateur (saisie en k€)', () => {
+    const s = adjust(newGame(teams(3), seeded(49)), 't0', 4000, 0, 'faute de frappe')
+    expect(s.teams.t0.cash).toBeLessThanOrEqual(65 + 100)
+  })
+
+  it('livraison : pas besoin de passer au marché sans briques en stock', () => {
+    let s = newGame(teams(3), seeded(50))
+    while (phaseOf(s).id !== 'livraison') s = nextPhase(s)
+    const t = s.teams.t0
+    t.contracts = []; t.bricks = 0
+    expect(isReady(s, t)).toBe(true)
+    t.bricks = 2
+    expect(isReady(s, t)).toBe(false)
   })
 
   it('valide les finances, puis bloque les emprunts', () => {

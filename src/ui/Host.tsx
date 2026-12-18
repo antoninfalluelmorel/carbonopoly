@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { FormEvent } from 'react'
 import QRCode from 'qrcode'
 import { fetchGame, fetchTeams, gameChannel, rpc } from '../lib/supabase'
 import type { GameRow, TeamRow } from '../lib/supabase'
@@ -116,6 +117,23 @@ export default function Host({ gameId }: { gameId: string }) {
     return () => { stop(); chan.current?.close() }
   }, [gameId, sess, sync])
 
+  // Passage automatique à la phase suivante quand le temps est écoulé (désactivable).
+  const [autoNext, setAutoNextRaw] = useState(() => localStorage.getItem(`carbonopoly-auto-${gameId}`) !== '0')
+  const setAutoNext = (v: boolean) => { localStorage.setItem(`carbonopoly-auto-${gameId}`, v ? '1' : '0'); setAutoNextRaw(v) }
+  const advanceRef = useRef<() => void>(() => {})
+  const fired = useRef(0)
+  useEffect(() => {
+    if (!autoNext) return
+    return startTicker(1000, () => {
+      const s = cur.current
+      if (!s || s.finished) return
+      if (Date.now() - s.phaseStartedAt >= phaseOf(s).minutes * 60000 && fired.current !== s.phaseStartedAt) {
+        fired.current = s.phaseStartedAt
+        advanceRef.current()
+      }
+    })
+  }, [autoNext])
+
   if (!sess) return <NoAccess />
 
   const start = () => run(async () => {
@@ -149,6 +167,8 @@ export default function Host({ gameId }: { gameId: string }) {
       } finally { setBusy(false); setConfirm(null) }
     })
   }
+
+  advanceRef.current = () => { void advance() }
 
   const askAdvance = async () => {
     await sync()
@@ -204,7 +224,10 @@ export default function Host({ gameId }: { gameId: string }) {
               <div className="card phase-card stack">
                 <div className="phase-head">
                   <h2 style={{ margin: 0 }}>{ph.n}. {ph.name}</h2>
-                  <Timer since={state.phaseStartedAt} minutes={ph.minutes} />
+                  <span className="row" style={{ gap: 8 }}>
+                    <button type="button" className={`btn small ${autoNext ? '' : 'ghost'}`} onClick={() => setAutoNext(!autoNext)} title="Passe à la phase suivante quand le temps est écoulé">{autoNext ? '⏱ Auto' : '⏸ Manuel'}</button>
+                    <Timer since={state.phaseStartedAt} minutes={ph.minutes} />
+                  </span>
                 </div>
                 <p style={{ margin: 0 }}>{ph.host}</p>
                 <p className="say" style={{ margin: 0 }}>{ph.id === 'bilan' ? `« Fin de l’année ${pv.year}… » ${pv.question}` : ph.say}</p>
@@ -467,17 +490,31 @@ export function Adjust({ s, onClose, onSave }: { s: GameState; onClose: () => vo
   const [cash, setCash] = useState('0')
   const [co2, setCo2] = useState('0')
   const [note, setNote] = useState('')
+  const [err, setErr] = useState('')
+  const cashN = Number(cash.replace(',', '.').replace(/\s/g, ''))
+  const co2N = Number(co2.replace(',', '.').replace(/\s/g, ''))
+  const big = Math.abs(cashN) >= 1000
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!Number.isFinite(cashN) || !Number.isFinite(co2N)) return setErr('Saisissez des nombres.')
+    if (Math.abs(cashN) > PARAMS.maxAdjustCash) return setErr(`La trésorerie se saisit en k€ : pour 4 000 €, tapez 4. Au plus ±${PARAMS.maxAdjustCash} k€ par correction.`)
+    if (Math.abs(co2N) > PARAMS.maxAdjustCo2) return setErr(`Au plus ±${PARAMS.maxAdjustCo2} t par correction.`)
+    if (!cashN && !co2N) return setErr('Rien à corriger.')
+    onSave(team, cashN, co2N, note)
+  }
   return (
     <Modal onClose={onClose}>
-      <form className="stack" onSubmit={e => { e.preventDefault(); onSave(team, Number(cash.replace(',', '.')) || 0, Number(co2.replace(',', '.')) || 0, note) }}>
+      <form className="stack" onSubmit={submit}>
         <h3>Corriger un compte</h3>
         <p className="muted" style={{ margin: 0 }}>Pour une carte jouée sur table, une erreur de saisie ou une règle maison. La correction apparaît dans le journal.</p>
         <label><span>Briqueterie</span><select value={team} onChange={e => setTeam(e.target.value)}>{humans.map(id => <option key={id} value={id}>{s.teams[id].name}</option>)}</select></label>
         <div className="grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
-          <label><span>Trésorerie (k€, ±)</span><input value={cash} onChange={e => setCash(e.target.value)} inputMode="decimal" /></label>
-          <label><span>CO2 de l'année (t, ±)</span><input value={co2} onChange={e => setCo2(e.target.value)} inputMode="decimal" /></label>
+          <label><span>Trésorerie, en k€ (±)</span><input value={cash} onChange={e => { setCash(e.target.value); setErr('') }} inputMode="decimal" /></label>
+          <label><span>CO2 de l'année, en t (±)</span><input value={co2} onChange={e => { setCo2(e.target.value); setErr('') }} inputMode="decimal" /></label>
         </div>
+        <p className={big ? 'error' : 'muted'} style={{ margin: 0 }}>{Number.isFinite(cashN) && cashN ? `${cashN > 0 ? '+' : '−'}${fmt(Math.abs(cashN) * 1000, 0)} € sur la trésorerie` : '1 = 1 000 €'}{big ? ' : vérifiez, c’est en k€.' : ''}</p>
         <label><span>Motif</span><input value={note} onChange={e => setNote(e.target.value)} maxLength={80} /></label>
+        {err && <div className="error">{err}</div>}
         <div className="row"><button className="btn">Enregistrer</button><button type="button" className="btn ghost" onClick={onClose}>Annuler</button></div>
       </form>
     </Modal>

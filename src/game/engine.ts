@@ -83,6 +83,7 @@ export interface GameState {
   teamIds: string[] // ordre des sièges
   rounds?: number // nombre d'années de la partie
   clayHike?: number // cartes « Flambée des cours de l'argile » jouées cette année
+  plays?: { round: number; team: string; card: string; target?: string }[] // cartes jouées (public, comme sur une table)
   regulations: string[]
   regDrawn: string | null
   event: string
@@ -149,7 +150,7 @@ export function brickTotals(h: RoundRecord[]) {
 
 function tell(t: TeamState, text: string, tone: 'info' | 'ok' | 'err' = 'info') {
   t.messages.push({ at: Date.now(), text, tone })
-  if (t.messages.length > 30) t.messages.splice(0, t.messages.length - 30)
+  if (t.messages.length > 150) t.messages.splice(0, t.messages.length - 150)
 }
 const k = (n: number) => `${round2(n).toLocaleString('fr-FR')} k€`
 
@@ -179,6 +180,7 @@ export const EV = {
   verte: (c: RoundCtx) => [3, 4, 5][eventLevel(c) - 1],
   demande: (_c: RoundCtx) => 7, // « Demande en hausse » : 7 k€ la brique (équilibrage du 17/12)
   salon: (c: RoundCtx) => [1, 1, 2][eventLevel(c) - 1],
+  bce: (c: RoundCtx) => [0.15, 0.2, 0.25][eventLevel(c) - 1],
 }
 /** Effet d'un événement l'année donnée (texte affiché aux joueurs). */
 export function eventText(id: string, round: RoundCtx): string {
@@ -193,6 +195,7 @@ export function eventText(id: string, round: RoundCtx): string {
     case 'salon': return `Chaque équipe pioche ${EV.salon(round)} carte${EV.salon(round) > 1 ? 's' : ''} gratuite${EV.salon(round) > 1 ? 's' : ''} de plus.`
     case 'subvention': return `Une usine électrique achetée cette année coûte ${EV.subvention(round)} k€ de moins.`
     case 'demande': return `Le marché achète les briques ${EV.demande(round)} k€ au lieu de ${PARAMS.marketPrice} k€.`
+    case 'bce': return `Les intérêts des emprunts passent à ${Math.round(EV.bce(round) * 100)} % cette année (au lieu de ${Math.round(PARAMS.loanRate * 100)} %).`
     case 'baisse': return `Le marché achète les briques ${PARAMS.marketPriceLow} k€ au lieu de ${PARAMS.marketPrice} k€.`
     default: return eventDef(id)?.effect ?? ''
   }
@@ -394,9 +397,9 @@ function enterPhase(s: GameState) {
       const t = s.teams[tid]
       const debt = t.debt ?? 0
       if (debt > 0) {
-        const i = round2(debt * PARAMS.loanRate)
+        const i = round2(debt * loanRateOf(s))
         book(t, 'interets', -i)
-        tell(t, `Intérêts de vos emprunts (${k(debt)} à ${PARAMS.loanRate * 100} %) : −${k(i)}.`, 'err')
+        tell(t, `Intérêts de vos emprunts (${k(debt)} à ${Math.round(loanRateOf(s) * 100)} %) : −${k(i)}.`, 'err')
         autoLoan(s, t)
       }
     }
@@ -514,6 +517,8 @@ function resolveAuction(s: GameState) {
   log(s, 'Enchères résolues.')
 }
 
+/** Taux d'intérêt de l'année (événement « La BCE relève ses taux »). */
+export const loanRateOf = (s: GameState) => (s.event === 'bce' ? EV.bce(s) : PARAMS.loanRate)
 export const marketPrice = (s: GameState) => (s.event === 'demande' ? EV.demande(s) : s.event === 'baisse' ? PARAMS.marketPriceLow : PARAMS.marketPrice)
 
 /** Livre un contrat accepté avec les briques en stock (contrat à plafond : il faut tenir le ratio de l'année). */
@@ -809,6 +814,7 @@ export function applyAction(prev: GameState, teamId: string, a: Action): ActionR
       }
       t.hand.splice(i, 1)
       if (card.id !== 'rd') s.decks.discard.push(card)
+      s.plays = [...(s.plays ?? []), { round: s.round, team: t.id, card: card.id, target: target?.id }].slice(-200)
       const msg = `« ${def.name} » jouée`
       tell(t, card.id === 'veille' && t.peek ? `Prochaine réglementation : ${regDef(t.peek).name}. Gardez-la pour vous !` : `${msg}.`, 'ok')
       return { ok: true, state: s, msg }
@@ -904,6 +910,9 @@ export function adjust(prev: GameState, teamId: string, cash: number, co2: numbe
   const s = clone(prev)
   const t = s.teams[teamId]
   if (!t) return s
+  // Garde-fou : la saisie est en k€ (4 000 tapé au lieu de 4 ferait 4 M€).
+  cash = Math.max(-PARAMS.maxAdjustCash, Math.min(PARAMS.maxAdjustCash, cash))
+  co2 = Math.max(-PARAMS.maxAdjustCo2, Math.min(PARAMS.maxAdjustCo2, co2))
   book(t, 'autres', Math.max(-t.cash, cash))
   emit(t, 'autres', Math.max(-t.co2Round, co2))
   const parts = [cash && `${cash > 0 ? '+' : ''}${k(cash)}`, co2 && `${co2 > 0 ? '+' : ''}${co2} t`].filter(Boolean).join(', ')
@@ -920,7 +929,8 @@ export function isReady(s: GameState, t: TeamState): boolean {
     case 'usines': return t.plan.factoriesDone
     case 'encheres': return t.plan.bidsDone
     case 'production': return t.plan.clay != null
-    case 'livraison': return t.plan.sold != null && !t.contracts.some(c => c.status !== 'delivered')
+    // Rien à vendre (plus de briques une fois les contrats livrés) : pas besoin de passer par le marché.
+    case 'livraison': return (t.plan.sold != null || t.bricks === 0) && !t.contracts.some(c => c.status !== 'delivered')
     default: return true
   }
 }
@@ -932,7 +942,7 @@ export function publicView(s: GameState) {
   return {
     round: s.round, year: yearOf(s.round), phase: s.phase, phaseId: ph.id, phaseStartedAt: s.phaseStartedAt,
     finished: s.finished, co2Price: s.co2Price,
-    regulations: s.regulations, regDrawn: s.regDrawn, event: s.event, eventText: eventText(s.event, s), rounds: roundsOf(s),
+    regulations: s.regulations, regDrawn: s.regDrawn, event: s.event, eventText: eventText(s.event, s), rounds: roundsOf(s), plays: s.plays ?? [],
     order: s.order, question: BILAN_QUESTIONS[stageOf(s) - 1] ?? '',
     suppliers: ph.id === 'encheres' ? s.suppliers : [],
     teams: s.teamIds.map(id => {
@@ -962,7 +972,7 @@ export function teamView(s: GameState, id: string) {
     prices: {
       gaz: factoryPrice(s, t, 'gaz'), elec: factoryPrice(s, t, 'elec'),
       elecFull: factoryPrice(s, { ...t, flags: { ...t.flags, elecDiscount: 0 } }, 'elec'),
-      runGaz: runCost(s, 'gaz'), runElec: runCost(s, 'elec'),
+      runGaz: runCost(s, 'gaz'), runElec: runCost(s, 'elec'), loanRate: loanRateOf(s),
       market: marketPrice(s),
       nextContract: contractDrawCost(t),
     },

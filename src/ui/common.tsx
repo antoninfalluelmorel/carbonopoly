@@ -88,7 +88,7 @@ export function ContractCard({ c, children, delivery }: { c: Contract; children?
       <h4>{c.name}</h4>
       <div className="row" style={{ gap: 6 }}>
         <b className="big-n">{c.bricks}</b><Brick size={22} title="briques" />
-        <span className="muted">×</span><b>{keur(c.price)}</b>
+        <span className="muted">×</span><b>{keur(c.price)}</b><small className="muted">la brique</small>
       </div>
       <p className="row" style={{ gap: 4 }}>
         {c.cap != null ? <><Cloud size={18} /> plafond <b>{fmt(c.cap)} t</b> / brique</> : <span className="muted">Sans plafond carbone</span>}

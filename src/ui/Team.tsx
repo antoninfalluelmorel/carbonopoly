@@ -8,7 +8,7 @@ import { cardDef, produce } from '../game/engine'
 import type { Action, GameState, PublicView, TeamView } from '../game/engine'
 import {
   Co2Track, ContractCard, EndCharts, EventCard, Factories, FactorySchema, CapacityGauge, Header, PhaseSplash, PhaseTrack,
-  InfoTip, PiocheCard, Ranking, RegCard, ShareChart, Stamp, Stepper, Timer, fmt, keur, tonnes,
+  InfoTip, Modal, PiocheCard, Ranking, RegCard, ShareChart, Stamp, Stepper, Timer, fmt, keur, tonnes,
 } from './common'
 import { PHASES, regLabel } from './labels'
 import { Arrow, Brick, CardIco, Clay, Cloud, Doc, Money, Pile } from './icons'
@@ -62,7 +62,13 @@ export default function Team({ teamId }: { teamId: string }) {
     chan.current = gameChannel(sess.gameId, ev => { if (ev === 'state') refresh(true) })
     refresh(true)
     const t = setInterval(refresh, 3000)
-    return () => { clearInterval(t); chan.current?.close() }
+    // Filet de sécurité pour les équipes sur plusieurs écrans : relecture complète régulière,
+    // et dès que l'onglet revient au premier plan.
+    const full = setInterval(() => refresh(true), 15000)
+    const wake = () => { if (document.visibilityState === 'visible') refresh(true) }
+    document.addEventListener('visibilitychange', wake)
+    window.addEventListener('focus', wake)
+    return () => { clearInterval(t); clearInterval(full); document.removeEventListener('visibilitychange', wake); window.removeEventListener('focus', wake); chan.current?.close() }
   }, [sess, refresh])
 
   const send = async (a: Action) => {
@@ -107,6 +113,7 @@ export function TeamGame({ pv, view, send, sending, err, teamId, header, control
   header?: ReactNode; controls?: ReactNode
 }) {
   const [tab, setTab] = useState<'jeu' | 'stats'>('jeu')
+  const [showLog, setShowLog] = useState(false)
   const [seenDash, setSeenDash] = useState(() => localStorage.getItem(`carbonopoly-dash-${teamId}`) === '1')
   const openDash = () => {
     setTab('stats'); setSeenDash(true)
@@ -162,19 +169,21 @@ export function TeamGame({ pv, view, send, sending, err, teamId, header, control
                 </div>
                 <p style={{ margin: 0 }}>{ph.team}</p>
                 {err && <div className="error">{err}</div>}
-                <PhasePanel pv={pv} view={view} send={send} sending={sending} openDash={openDash} />
+                <PhasePanel key={`${pv.round}-${pv.phase}`} pv={pv} view={view} send={send} sending={sending} openDash={openDash} />
                 {controls}
               </div>
               <Hand pv={pv} view={view} send={send} sending={sending} teamId={teamId} />
             </section>
             <aside className="stack">
               <div className="card stack">
-                <h3>Messages</h3>
+                <div className="row between"><h3 style={{ margin: 0 }}>Messages</h3>{(t.messages.length > 5 || pv.plays.length > 0) && <button className="btn small ghost" onClick={() => setShowLog(true)}>Historique</button>}</div>
                 <div className="msgs">
                   {[...t.messages].reverse().slice(0, 5).map((m, i) => <div key={i} className={`m ${m.tone}`}>{m.text}</div>)}
                   {!t.messages.length && <small>Rien pour l'instant.</small>}
                 </div>
               </div>
+              {showLog && <HistoryModal pv={pv} view={view} onClose={() => setShowLog(false)} />}
+              <MyContracts view={view} />
               <Resources view={view} pv={pv} />
               <MyFactories view={view} />
               <div className="card stack">
@@ -208,6 +217,51 @@ export function TeamGame({ pv, view, send, sending, err, teamId, header, control
   )
 }
 
+/** Contrats acceptés de l'année : ce qu'il faut produire, et sous quel plafond. */
+function MyContracts({ view }: { view: View }) {
+  const list = view.team.contracts.filter(c => c.status !== 'pending')
+  if (!list.length) return null
+  const total = list.reduce((a, c) => a + c.bricks, 0)
+  return (
+    <div className="card stack">
+      <h3 className="row" style={{ gap: 6, margin: 0 }}><Doc size={22} /> Vos contrats · {total} briques</h3>
+      {list.map(c => (
+        <div key={c.uid} className="row between" style={{ gap: 6 }}>
+          <span><b>{c.bricks}</b> <Brick size={16} /> {c.name} <small className="muted">· {keur(c.price)} la brique</small></span>
+          <span className="row" style={{ gap: 4 }}>
+            {c.cap != null ? <span className="pill"><Cloud size={14} /> ≤ {fmt(c.cap)} t</span> : <small className="muted">sans plafond</small>}
+            {c.status === 'delivered' && <span className="status ok">Livré</span>}
+          </span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** Tous les messages de l'équipe, et toutes les cartes jouées autour de la table. */
+function HistoryModal({ pv, view, onClose }: { pv: PublicView; view: View; onClose: () => void }) {
+  const name = (id?: string) => pv.teams.find(x => x.id === id)?.name ?? '?'
+  const time = (at: number) => new Date(at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+  return (
+    <Modal onClose={onClose}>
+      <div className="stack" style={{ maxHeight: '75vh', overflow: 'auto' }}>
+        <h3 style={{ margin: 0 }}>Cartes jouées</h3>
+        {pv.plays.length ? [...pv.plays].reverse().map((p, i) => (
+          <div key={i} className="row" style={{ gap: 6 }}>
+            <small className="muted">{PARAMS.firstYear + p.round - 1}</small>
+            <span>{cardDef(p.card).icon} <b>{name(p.team)}</b> joue « {cardDef(p.card).name} »{p.target ? <> contre <b>{name(p.target)}</b></> : null}</span>
+          </div>
+        )) : <small className="muted">Aucune carte jouée pour l'instant.</small>}
+        <h3 style={{ margin: '12px 0 0' }}>Vos messages</h3>
+        <div className="msgs">
+          {[...view.team.messages].reverse().map((m, i) => <div key={i} className={`m ${m.tone}`}><small className="muted">{time(m.at)} · </small>{m.text}</div>)}
+        </div>
+        <button className="btn" onClick={onClose}>Fermer</button>
+      </div>
+    </Modal>
+  )
+}
+
 function PinLoader({ teamId, token }: { teamId: string; token: string }) {
   const [pin, setPin] = useState('····')
   useEffect(() => { rpc<View>('get_team_view', { p_team: teamId, p_token: token }).then(v => setPin(v.pin)).catch(() => {}) }, [teamId, token])
@@ -227,7 +281,7 @@ function Resources({ view, pv }: { view: View; pv: PublicView }) {
         <div className="res-item wide"><Clay size={30} /><b>{view.clay} <small>argile{view.clay > 1 ? 's' : ''}</small></b><Pile n={view.clay} icon={Clay} label="argiles" /></div>
         <div className="res-item wide"><Brick size={30} /><b>{t.bricks} <small>brique{t.bricks > 1 ? 's' : ''}</small></b><Pile n={t.bricks} icon={Brick} label="briques" /></div>
         <div className="res-item"><Doc size={28} /><b>{toDeliver}</b><small>briques à livrer</small></div>
-        {(t.debt ?? 0) > 0 && <div className="res-item wide" title={`${PARAMS.loanRate * 100} % d'intérêts par an, payés à la phase Finance`}><span className="ico" style={{ fontSize: 24 }}>🏦</span><b>{keur(t.debt ?? 0)}</b><small>de dette · {keur((t.debt ?? 0) * PARAMS.loanRate)} d'intérêts par an</small></div>}
+        {(t.debt ?? 0) > 0 && <div className="res-item wide" title={`${Math.round(view.prices.loanRate * 100)} % d'intérêts cette année, payés à la phase Finance`}><span className="ico" style={{ fontSize: 24 }}>🏦</span><b>{keur(t.debt ?? 0)}</b><small>de dette · {keur((t.debt ?? 0) * view.prices.loanRate)} d'intérêts par an</small></div>}
         <div className="res-item"><CardIco size={28} /><b>{t.hand.length}</b><small>carte{t.hand.length > 1 ? 's' : ''} en main</small></div>
       </div>
     </div>
@@ -305,7 +359,9 @@ function ContractPanel({ view, send, sending }: { view: View; send: Send; sendin
         </button>
       </div>
       <div className="row between">
-        <span className="muted row" style={{ gap: 4 }}><Brick size={18} /> {accepted} à livrer</span>
+        <span className="row" style={{ gap: 6 }}><Brick size={18} /> <b>{accepted}</b> à livrer · capacité <b>{view.capacity}</b>
+          <InfoTip>Chaque usine transforme {PARAMS.factoryCapacity} argiles en {PARAMS.factoryCapacity} briques par an. Vous avez {t.factories.length} usine{t.factories.length > 1 ? 's' : ''} : {view.capacity} briques au plus cette année{t.bricks ? `, plus ${t.bricks} en stock` : ''}. Les prix des contrats sont à la brique.</InfoTip>
+        </span>
         {t.contracts.some(c => c.status === 'pending') && <button className="btn small ghost" disabled={sending} onClick={() => send({ type: 'contract', choice: 'none' })}>Refuser les contrats en attente</button>}
       </div>
     </div>
@@ -362,9 +418,9 @@ function FinancePanel({ view, send, sending }: { view: View; send: Send; sending
       <div className="card-row">
         <div className="gcard" style={{ position: 'relative' }}>
           {done && <Stamp>Validé</Stamp>}
-          <h4 className="row" style={{ gap: 6 }}><span style={{ fontSize: 22 }}>🏦</span> Votre dette <InfoTip>{PARAMS.loanRate * 100} % d'intérêts par an, payés au début de chaque phase Finance. On ne rembourse qu'ici. Une équipe à découvert emprunte d'office.</InfoTip></h4>
+          <h4 className="row" style={{ gap: 6 }}><span style={{ fontSize: 22 }}>🏦</span> Votre dette <InfoTip>{Math.round(view.prices.loanRate * 100)} % d'intérêts cette année, payés au début de chaque phase Finance. On ne rembourse qu'ici. Une équipe à découvert emprunte d'office.</InfoTip></h4>
           <b className="big-n">{keur(debt)}</b>
-          <small className="muted">{debt ? `${keur(debt * PARAMS.loanRate)} d'intérêts l'an prochain` : 'Aucun emprunt'}</small>
+          <small className="muted">{debt ? `${keur(debt * view.prices.loanRate)} d'intérêts au taux actuel` : 'Aucun emprunt'}</small>
         </div>
         <div className="gcard">
           <h4 className="row" style={{ gap: 6 }}><Money /> Trésorerie</h4>
@@ -619,20 +675,20 @@ function DeliveryPanel({ view, send, sending }: { view: View; send: Send; sendin
           })}
         </div>
       )}
-      <div className="gcard">
-        {sold != null && <Stamp tone={sold ? 'ok' : 'wait'}>{sold ? 'Vendu' : 'Gardé'}</Stamp>}
+      {(sold != null || t.bricks > 0) && <div className="gcard">
+        {sold != null && <Stamp tone={sold ? 'ok' : 'wait'}>{sold ? 'Vendu' : 'Stocké'}</Stamp>}
         <h4>Vente au marché · {keur(view.prices.market)} la brique</h4>
-        {sold != null ? <p>{sold ? `${sold} brique(s) vendue(s), +${keur(sold * view.prices.market)}.` : 'Rien de vendu : vos briques restent en stock.'}</p> : (
+        {sold != null ? <p>{sold ? `${sold} brique(s) vendue(s), +${keur(sold * view.prices.market)}.` : 'Surplus stocké : vos briques restent pour l’an prochain.'}</p> : (
           <>
             <div className="row">
               <Stepper value={Math.min(sell, t.bricks)} onChange={setSell} max={t.bricks} label="briques à vendre" />
               <span className="row" style={{ gap: 4 }}><Money size={18} /> +{keur(Math.min(sell, t.bricks) * view.prices.market)}</span>
-              <button className="btn" disabled={sending} onClick={() => send({ type: 'sell', qty: Math.min(sell, t.bricks) })}>{sell > 0 ? `Vendre ${Math.min(sell, t.bricks)}` : 'Ne rien vendre'}</button>
+              <button className="btn" disabled={sending} onClick={() => send({ type: 'sell', qty: Math.min(sell, t.bricks) })}>{sell > 0 ? `Vendre ${Math.min(sell, t.bricks)}` : 'Stocker le surplus'}</button>
               {left.length > 0 && <InfoTip>Gardez {leftNeed} brique{leftNeed > 1 ? 's' : ''} pour vos contrats pas encore livrés.</InfoTip>}
             </div>
           </>
         )}
-      </div>
+      </div>}
     </div>
   )
 }
